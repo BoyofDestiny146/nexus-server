@@ -13,6 +13,12 @@ const WebSocket = require('ws');
 const { MQTTProtocol } = require('./mqtt-protocol');
 const { ConfigManager } = require('./utils/config-manager');
 const { validateMqttCredentials } = require('./utils/mqtt_config_v2');
+const {
+    parseProbe,
+    tagMatches,
+    buildPong,
+    negotiateUdpProbe,
+} = require('./udp_probe');
 
 
 function setDebugEnabled(enabled) {
@@ -183,6 +189,8 @@ class MQTTConnection {
         this.username = null;
         this.password = null;
         this.bridge = null;
+        this.udpProbeEnabled = false;
+        this.udpProbeLastSeq = 0;
         this.udp = {
             remoteAddress: null,
             cookie: null,
@@ -386,6 +394,15 @@ class MQTTConnection {
     }
 
     async parseHelloMessage(json) {
+        const negotiation = negotiateUdpProbe(json.features);
+        if (!negotiation.ok) {
+            this.sendMqttMessage(JSON.stringify({ type: 'error', message: negotiation.error }));
+            console.error(`${this.clientId} UDP probe negotiation failed: ${negotiation.error}`);
+            this.close();
+            return;
+        }
+        this.udpProbeEnabled = negotiation.enabled;
+        this.udpProbeLastSeq = 0;
         this.udp = {
             ...this.udp,
             key: crypto.randomBytes(16),
@@ -416,7 +433,7 @@ class MQTTConnection {
             console.log(`通话开始: ${this.clientId} Protocol: ${json.version} ${this.bridge.chatServer}`);
             const helloReply = await this.bridge.connect(json.audio_params, json.features);
             this.udp.session_id = helloReply.session_id;
-            this.sendMqttMessage(JSON.stringify({
+            const helloReplyPayload = {
                 type: 'hello',
                 version: json.version,
                 session_id: this.udp.session_id,
@@ -429,7 +446,11 @@ class MQTTConnection {
                     nonce: this.udp.nonce.toString('hex'),
                 },
                 audio_params: helloReply.audio_params
-            }));
+            };
+            if (this.udpProbeEnabled) {
+                helloReplyPayload.features = { udp_probe: true };
+            }
+            this.sendMqttMessage(JSON.stringify(helloReplyPayload));
         } catch (error) {
             this.sendMqttMessage(JSON.stringify({ type: 'error', message: '处理 hello 消息失败' }));
             console.error(`${this.clientId} 处理 hello 消息失败: ${error}`);
@@ -465,6 +486,29 @@ class MQTTConnection {
         }
 
         this.bridge.sendJson(json);
+    }
+
+    onUdpProbe(rinfo, message) {
+        if (!this.udpProbeEnabled || !this.udp || !this.udp.key || !this.udp.nonce) {
+            return;
+        }
+        const parsed = parseProbe(message);
+        if (!parsed || parsed.type !== 0x02) {
+            return;
+        }
+        const expectedSsrc = this.udp.nonce.subarray(4, 8);
+        if (!parsed.ssrc.equals(expectedSsrc)) {
+            return;
+        }
+        if (!tagMatches(this.udp.key, parsed.header, parsed.tag)) {
+            return;
+        }
+        if (parsed.probeSeq < this.udpProbeLastSeq) {
+            return;
+        }
+        this.udpProbeLastSeq = parsed.probeSeq;
+        const pong = buildPong(parsed.header, this.udp.key);
+        this.server.sendUdpMessage(pong, rinfo);
     }
 
     onUdpMessage(rinfo, message, payloadLength, timestamp, sequence) {
@@ -738,6 +782,14 @@ class MQTTServer {
 
         try {
             const type = message.readUInt8(0);
+            if (type === 0x02) {
+                if (message.length !== 32) return;
+                const ssrc = message.readUInt32BE(4);
+                const connection = this.connections.get(ssrc);
+                if (!connection) return;
+                connection.onUdpProbe(rinfo, message);
+                return;
+            }
             if (type !== 1) return;
 
             const payloadLength = message.readUInt16BE(2);
