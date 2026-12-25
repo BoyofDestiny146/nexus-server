@@ -92,3 +92,11 @@ class MCPClient:
         async with self.lock:
             if id in self.call_results:
                 self.call_results.pop(id)
+
+    async def reject_pending_calls(self, reason: str = "session closed"):
+        async with self.lock:
+            pending = list(self.call_results.items())
+            self.call_results.clear()
+        for _id, future in pending:
+            if not future.done():
+                future.set_exception(RuntimeError(reason))

@@ -1620,6 +1620,15 @@ class ConnectionHandler:
                     pass
                 self.timeout_task = None
 
+            mcp_client = getattr(self, "mcp_client", None)
+            if mcp_client is not None and hasattr(mcp_client, "reject_pending_calls"):
+                try:
+                    await mcp_client.reject_pending_calls("session closed")
+                except Exception as mcp_cleanup_error:
+                    self.logger.bind(tag=TAG).error(
+                        f"清理MCP等待调用时出错: {mcp_cleanup_error}"
+                    )
+
             # 清理工具处理器资源
             if hasattr(self, "func_handler") and self.func_handler:
                 try:
