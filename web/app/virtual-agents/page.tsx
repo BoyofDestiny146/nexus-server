@@ -167,7 +167,7 @@ function VirtualAgentsView() {
       <PageHeader
         kicker="Software agents"
         title="Virtual Agents"
-        subtitle="Independently managed software agents. The AI Model column shows a saved override, or the server default when none is saved. Ask Sam uses a saved override only for the active integration agent."
+        subtitle="Independently managed software agents. The AI Model column shows a saved override, or the server default when none is saved. Ask Ashley uses a saved override only for the active integration agent."
         actions={
           <Link href={virtualAgentNewHref()} className="btn-primary text-[12px]">
             + Add Virtual Agent

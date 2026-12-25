@@ -11,7 +11,7 @@ import { virtualAgentTurnFollowUp } from "@/lib/virtualAgentBinding";
 
 export function SamTurnList({
   session,
-  agentLabel = "Sam",
+  agentLabel = "Ashley",
 }: {
   session: SamReviewSession;
   agentLabel?: string;
@@ -43,7 +43,7 @@ export function SamTurnList({
 
 export function SamTurnRow({
   turn,
-  agentLabel = "Sam",
+  agentLabel = "Ashley",
   testId,
 }: {
   turn: SamReviewTurn;

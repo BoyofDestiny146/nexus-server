@@ -89,7 +89,7 @@ export function AskSamDiscussions({
   return (
     <div className="px-3 pt-4 pb-3 border-b border-slate-line/70" data-testid="ask-sam-discussions">
       <div className="flex items-baseline justify-between gap-2">
-        <div className="kicker">Ask Sam Discussions</div>
+        <div className="kicker">Ask Ashley Discussions</div>
         <span className="text-[11px] tracking-tight text-slate-muted num">
           {sessions?.length ?? 0}
         </span>

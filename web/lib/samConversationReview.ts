@@ -1,4 +1,4 @@
-export const SAM_REVIEW_EMPTY = "No stored Sam conversations.";
+export const SAM_REVIEW_EMPTY = "No stored Ashley conversations.";
 export const SAM_REVIEW_MINIMUM_VOTES = 10;
 
 /** Virtual Agent Control review. Client pages do not use this view. */
@@ -59,8 +59,8 @@ export function samFeedbackLabel(helpful: boolean | null): "Yes" | "No" | "No vo
  * Center / review heading for the persisted Sam follow-up question.
  * Uses the agent label so Virtual Agent Control and the client center stay aligned.
  */
-export function samFollowUpHeading(agentLabel = "Sam"): string {
-  const label = agentLabel.trim() || "Sam";
+export function samFollowUpHeading(agentLabel = "Ashley"): string {
+  const label = agentLabel.trim() || "Ashley";
   return `${label} — Follow-up`;
 }
 

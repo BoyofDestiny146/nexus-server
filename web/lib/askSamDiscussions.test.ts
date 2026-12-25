@@ -113,7 +113,7 @@ test("View Discussion auto-selects only a single Sam session", () => {
   assert.equal(pickSamSessionForView(storedSessions()), null);
   assert.equal(pickSamSessionForView([storedSessions()[0]]), storedSessions()[0].sessionId);
   assert.equal(SAM_DISCUSSION_POLL_MS, 30_000);
-  assert.match(SAM_CENTER_SELECT_PROMPT, /Select an Ask Sam Discussion/);
+  assert.match(SAM_CENTER_SELECT_PROMPT, /Select an Ask Ashley Discussion/);
 });
 
 test("the client screen drives Ask Sam into the center panel beside the Watcher reader", () => {
@@ -135,7 +135,7 @@ test("the client screen drives Ask Sam into the center panel beside the Watcher 
   assert.match(patient, /\/agent\/\$\{id\}\/sessions/);
   assert.match(patient, /Attach a Watcher/);
 
-  assert.match(section, /Ask Sam Discussions/);
+  assert.match(section, /Ask Ashley Discussions/);
   assert.match(section, /askSamReviewPath\(clientId\)/);
   assert.match(section, /askSamDiscussionsVisible/);
   assert.match(section, /onSelectSession/);

@@ -2,13 +2,13 @@ import type { SamReviewSession } from "./samConversationReview";
 
 /** Center panel prompt when Ask Sam sessions exist but none is selected. */
 export const SAM_CENTER_SELECT_PROMPT =
-  "Select an Ask Sam Discussion in the left column to view questions and responses here.";
+  "Select an Ask Ashley Discussion in the left column to view questions and responses here.";
 
 /** Poll interval while a Sam discussion is selected in the center panel. */
 export const SAM_DISCUSSION_POLL_MS = 30_000;
 
 /** Default agent identity label for Ask Sam turns in the center panel. */
-export const SAM_DISCUSSION_AGENT_LABEL = "Sam";
+export const SAM_DISCUSSION_AGENT_LABEL = "Ashley";
 
 /** Review for the client currently open. Sessions belong to that client id. */
 export function askSamReviewPath(clientId: string): string | null {
