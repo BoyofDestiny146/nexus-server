@@ -20,6 +20,7 @@ import {
   canAttachWatcher,
   formatWatcherOption,
   watcherAliasPrefill,
+  WATCHER_ONLINE_MS,
 } from "@/lib/attachWatcher";
 import { classNames, dayLabel, relativeTime, shortTime } from "@/lib/format";
 import { parseGcalTimeline } from "@/lib/calendarTimeline";
@@ -58,8 +59,6 @@ import {
 } from "@/lib/askSamDiscussions";
 import type { SamReviewSession } from "@/lib/samConversationReview";
 import { EMPTY_VIRTUAL_AGENT_DISCUSSION, virtualAgentLabel } from "@/lib/virtualAgentBinding";
-
-const WATCHER_ONLINE_MS = 5 * 60_000;
 
 function isWatcherOnline(lastConnectedAt: string | null | undefined): boolean {
   if (!lastConnectedAt) return false;

@@ -159,3 +159,9 @@ test("Devices page still lists bound and unbound Watchers without a bound filter
     /bound=false/,
   );
 });
+
+test("Devices page shows stored appVersion and the shared five-minute online window", () => {
+  assert.match(devicesPage, /d\.appVersion/);
+  assert.match(devicesPage, /WATCHER_ONLINE_MS/);
+  assert.match(detail, /WATCHER_ONLINE_MS/);
+});

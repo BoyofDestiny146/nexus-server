@@ -52,7 +52,7 @@ class Settings(BaseSettings):
 
     # Watcher online window: a device is considered online if last_seen is
     # within this many seconds of the current UTC time.
-    watcher_online_window_seconds: int = 120
+    watcher_online_window_seconds: int = 300
 
     # Ollama (used by triage scheduler)
     ollama_url: str = "http://127.0.0.1:11434"

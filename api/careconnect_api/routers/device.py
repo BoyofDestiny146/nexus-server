@@ -33,11 +33,11 @@ router = APIRouter(tags=["device"])
 
 # ---------- helpers ----------
 
-# Correlated scalar subquery: the device's most recent chat turn. Nothing in the
-# stack writes ai_device.last_connected_at (the firmware never POSTs heartbeat),
-# so without this every dashboard row shows "never". xiaozhi-server writes a
-# chat-history row per conversation turn — join on agent_id, NOT mac (chat rows
-# store the MAC lower-case with colons, ai_device upper-case without).
+# Correlated scalar subquery: the device's most recent chat turn.
+# xiaozhi-server writes last_connected_at on WebSocket connect and OTA check-in.
+# Chat history can be later than the connect timestamp during a long session.
+# Join on agent_id, NOT mac (chat rows store the MAC lower-case with colons,
+# ai_device upper-case without).
 _LAST_CHAT_AT = (
     select(func.max(AiAgentChatHistory.created_at))
     .where(AiAgentChatHistory.agent_id == AiDevice.agent_id)

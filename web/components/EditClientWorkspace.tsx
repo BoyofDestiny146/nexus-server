@@ -25,8 +25,7 @@ import { GuardrailsFields } from "@/components/clientForm/GuardrailsFields";
 import { KnowledgeAccessFields } from "@/components/clientForm/KnowledgeAccessFields";
 import { ProfileReview } from "@/components/clientForm/ReviewFields";
 import { isVirtualAgent } from "@/lib/virtualAgents";
-
-const WATCHER_ONLINE_MS = 5 * 60_000;
+import { WATCHER_ONLINE_MS } from "@/lib/attachWatcher";
 
 function isWatcherOnline(lastConnectedAt: string | null | undefined): boolean {
   if (!lastConnectedAt) return false;

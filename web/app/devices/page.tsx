@@ -6,6 +6,7 @@ import { Search, Cpu, Wifi, Volume2, Pencil, Check, X, Loader2 } from "lucide-re
 import { apiGet, apiPatch, ApiError } from "@/lib/api";
 import type { DeviceRow } from "@/lib/types";
 import { classNames, relativeTime } from "@/lib/format";
+import { WATCHER_ONLINE_MS } from "@/lib/attachWatcher";
 import { AppShell, PageHeader } from "@/components/AppShell";
 import { RequireAuth } from "@/components/RequireAuth";
 import { EmptyState } from "@/components/EmptyState";
@@ -23,7 +24,8 @@ const LIMIT = 25;
 function isOnline(lastConnectedAt: string | null | undefined): boolean {
   if (!lastConnectedAt) return false;
   const t = new Date(lastConnectedAt).getTime();
-  return Date.now() - t < 5 * 60_000;
+  if (Number.isNaN(t)) return false;
+  return Date.now() - t < WATCHER_ONLINE_MS;
 }
 
 // ── Inline Device ID editor (client's external id, PATCH /device/{id}/client-id)
@@ -149,6 +151,9 @@ function DeviceTableRow({ d, onDeleted }: { d: DeviceRow; onDeleted: () => void 
             {d.lastConnectedAt ? relativeTime(d.lastConnectedAt) : "never"}
           </span>
         </div>
+        {d.appVersion ? (
+          <div className="mt-1 text-[11px] text-slate-muted num">{d.appVersion}</div>
+        ) : null}
       </td>
       <td className="px-5 py-4">
         <button
@@ -210,6 +215,9 @@ function DeviceCard({ d, onDeleted }: { d: DeviceRow; onDeleted: () => void }) {
       <div className="mt-1.5 text-[11px] uppercase tracking-[0.12em] text-slate-muted num">
         {d.lastConnectedAt ? relativeTime(d.lastConnectedAt) : "never"}
       </div>
+      {d.appVersion ? (
+        <div className="mt-1 text-[11px] text-slate-muted num">{d.appVersion}</div>
+      ) : null}
 
       <div className="mt-3">
         <button

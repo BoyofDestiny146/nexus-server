@@ -174,6 +174,69 @@ def _device_id_for_mac(mac: str) -> str:
     return f"watcher-{key[:24]}"
 
 
+def normalize_app_version(raw) -> Optional[str]:
+    """Keep the OTA application.version string within ai_device.app_version."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    return text[:20]
+
+
+def record_ota_checkin(mac_address: str, app_version=None) -> bool:
+    """Store the firmware version the device already sent on OTA, and refresh
+    last communication timestamps. Fail-open: never raise to the OTA path.
+    """
+    if not ensure_watcher_device(mac_address):
+        return False
+    version = normalize_app_version(app_version)
+    now = _now_utc_naive()
+    candidates = _mac_lookup_candidates(mac_address)
+    try:
+        conn = _connect()
+        try:
+            with conn.cursor() as cur:
+                row = None
+                for cand in candidates:
+                    cur.execute(
+                        "SELECT id FROM ai_device WHERE mac_address = %s LIMIT 1",
+                        (cand,),
+                    )
+                    row = cur.fetchone()
+                    if row:
+                        break
+                if not row:
+                    return False
+                if version:
+                    cur.execute(
+                        """
+                        UPDATE ai_device
+                           SET app_version = %s,
+                               last_connected_at = %s,
+                               last_seen = %s
+                         WHERE id = %s
+                        """,
+                        (version, now, now, row[0]),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        UPDATE ai_device
+                           SET last_connected_at = %s,
+                               last_seen = %s
+                         WHERE id = %s
+                        """,
+                        (now, now, row[0]),
+                    )
+            return True
+        finally:
+            conn.close()
+    except Exception as e:
+        log.error("careconnect_db.record_ota_checkin mac=%s failed: %s", mac_address, e)
+        return False
+
+
 def ensure_watcher_device(mac_address: str) -> bool:
     """Upsert a W1-A SenseCAP Watcher into ``ai_device`` on WebSocket connect.
 

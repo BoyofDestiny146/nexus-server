@@ -169,6 +169,19 @@ class OTAHandler(BaseHandler):
 
             data_json = json.loads(data)
 
+            # Persist the version the device already sent. Fail-open so a DB
+            # hiccup cannot block websocket/MQTT config delivery.
+            try:
+                from config.careconnect_db import record_ota_checkin
+
+                application = data_json.get("application") if isinstance(data_json, dict) else None
+                version = application.get("version") if isinstance(application, dict) else None
+                record_ota_checkin(device_id, version)
+            except Exception as persist_exc:
+                self.logger.bind(tag=TAG).warning(
+                    f"OTA version persist failed (non-fatal): {persist_exc}"
+                )
+
             server_config = self.config["server"]
             port = int(server_config.get("port", 8000))
             local_ip = get_local_ip()
