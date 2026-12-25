@@ -584,21 +584,49 @@ class MQTTConnection {
                 name: 'xiaozhi-mqtt-client',
                 version: '1.0.0'
             };
-            this.mcpCachedInitialize = await this.sendMcpRequest('initialize', {
-                protocolVersion: '2024-11-05',
-                capabilities,
-                clientInfo
-            });
-            this.sendMqttMessage(JSON.stringify({
-                type: 'mcp',
-                payload: { jsonrpc: '2.0', method: 'notifications/initialized' }
-            }));
+            this.mcpProtocolVersion = '2024-11-05';
+            try {
+                const discovered = await this.sendMcpRequest('server/discover', {
+                    _meta: {
+                        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+                        'io.modelcontextprotocol/clientInfo': clientInfo,
+                        'io.modelcontextprotocol/clientCapabilities': {}
+                    }
+                }, 2000);
+                const versions = (discovered && discovered.supportedVersions) || [];
+                if (versions.includes('2026-07-28')) {
+                    this.mcpProtocolVersion = '2026-07-28';
+                    this.mcpCachedInitialize = discovered;
+                }
+            } catch (discoverError) {
+                debug('MCP discovery unavailable, using legacy initialize:', discoverError.message);
+            }
+
+            if (this.mcpProtocolVersion !== '2026-07-28') {
+                this.mcpCachedInitialize = await this.sendMcpRequest('initialize', {
+                    protocolVersion: '2024-11-05',
+                    capabilities,
+                    clientInfo
+                });
+                this.sendMqttMessage(JSON.stringify({
+                    type: 'mcp',
+                    payload: { jsonrpc: '2.0', method: 'notifications/initialized' }
+                }));
+            }
 
             // list tools
             let cursor = undefined;
             const maxToolsCount = configManager.get('mcp_client.max_tools_count') || 32;
             do {
-                const { tools, nextCursor } = await this.sendMcpRequest('tools/list', { cursor });
+                const listParams = { cursor };
+                if (this.mcpProtocolVersion === '2026-07-28') {
+                    listParams._meta = {
+                        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+                        'io.modelcontextprotocol/clientInfo': clientInfo,
+                        'io.modelcontextprotocol/clientCapabilities': {}
+                    };
+                }
+                const { tools, nextCursor } = await this.sendMcpRequest('tools/list', listParams);
                 if (tools.length === 0 || (this.mcpCachedTools.length + tools.length) > maxToolsCount) {
                     break;
                 }
@@ -641,7 +669,12 @@ class MQTTConnection {
 
     onMcpMessageFromBridge(message) {
         const { method, id, params } = message.payload;
-        if (method === 'initialize') {
+        if (method === 'server/discover') {
+            this.bridge.sendJson({
+                type: 'mcp',
+                payload: { jsonrpc: '2.0', id, result: this.mcpCachedInitialize }
+            });
+        } else if (method === 'initialize') {
             this.bridge.sendJson({
                 type: 'mcp',
                 payload: { jsonrpc: '2.0', id, result: this.mcpCachedInitialize }

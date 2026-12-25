@@ -7,6 +7,13 @@ from concurrent.futures import Future
 from core.utils.util import get_vision_url, sanitize_tool_name
 from core.utils.auth import AuthToken
 from config.logger import setup_logging
+from core.providers.tools.device_mcp.mcp_protocol import (
+    DISCOVER_ID,
+    attach_modern_call_meta,
+    discover_payload,
+    discovery_supports_modern,
+    modern_tools_list_payload,
+)
 
 TAG = __name__
 logger = setup_logging()
@@ -155,7 +162,10 @@ async def send_mcp_message(conn, payload: dict):
 
     try:
         await conn.websocket.send(message)
-        logger.bind(tag=TAG).info(f"成功发送MCP消息: {message}")
+        safe_message = message
+        if '"token"' in message:
+            safe_message = "<mcp payload with token redacted>"
+        logger.bind(tag=TAG).info(f"成功发送MCP消息: {safe_message}")
     except Exception as e:
         logger.bind(tag=TAG).error(f"发送MCP消息失败: {e}")
 
@@ -179,6 +189,16 @@ async def handle_mcp_message(conn, mcp_client: MCPClient, payload: dict):
                 f"收到工具调用响应，ID: {msg_id}, 结果: {result}"
             )
             await mcp_client.resolve_call_result(msg_id, result)
+            return
+
+        if msg_id == DISCOVER_ID:
+            if discovery_supports_modern(result):
+                mcp_client.protocol_version = "2026-07-28"
+                await send_mcp_tools_list_request(conn)
+            else:
+                mcp_client.protocol_version = "2024-11-05"
+                await send_mcp_initialize_message(conn)
+                await send_mcp_tools_list_request(conn)
             return
 
         if msg_id == 1:  # mcpInitializeID
@@ -298,6 +318,11 @@ async def handle_mcp_message(conn, mcp_client: MCPClient, payload: dict):
         logger.bind(tag=TAG).error(f"收到MCP错误响应: {error_msg}")
 
         msg_id = int(payload.get("id", 0))
+        if msg_id == DISCOVER_ID and payload.get("error", {}).get("code") == -32601:
+            mcp_client.protocol_version = "2024-11-05"
+            await send_mcp_initialize_message(conn)
+            await send_mcp_tools_list_request(conn)
+            return
         if msg_id in mcp_client.call_results:
             await mcp_client.reject_call_result(
                 msg_id, Exception(f"MCP错误: {error_msg}")
@@ -339,25 +364,37 @@ async def send_mcp_initialize_message(conn):
     await send_mcp_message(conn, payload)
 
 
+async def send_mcp_discover_message(conn):
+    """Probe modern MCP. Legacy devices answer -32601 and fall back."""
+    logger.bind(tag=TAG).info("发送MCP discovery消息")
+    await send_mcp_message(conn, discover_payload())
+
+
 async def send_mcp_tools_list_request(conn):
     """发送MCP工具列表请求"""
-    payload = {
-        "jsonrpc": "2.0",
-        "id": 2,  # mcpToolsListID
-        "method": "tools/list",
-    }
+    if getattr(getattr(conn, "mcp_client", None), "protocol_version", "") == "2026-07-28":
+        payload = modern_tools_list_payload()
+    else:
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 2,  # mcpToolsListID
+            "method": "tools/list",
+        }
     logger.bind(tag=TAG).debug("发送MCP工具列表请求")
     await send_mcp_message(conn, payload)
 
 
 async def send_mcp_tools_list_continue_request(conn, cursor: str):
     """发送带有cursor的MCP工具列表请求"""
-    payload = {
-        "jsonrpc": "2.0",
-        "id": 2,  # mcpToolsListID (same ID for continuation)
-        "method": "tools/list",
-        "params": {"cursor": cursor},
-    }
+    if getattr(getattr(conn, "mcp_client", None), "protocol_version", "") == "2026-07-28":
+        payload = modern_tools_list_payload(cursor=cursor)
+    else:
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 2,  # mcpToolsListID (same ID for continuation)
+            "method": "tools/list",
+            "params": {"cursor": cursor},
+        }
     logger.bind(tag=TAG).info(f"发送带cursor的MCP工具列表请求: {cursor}")
     await send_mcp_message(conn, payload)
 
@@ -446,11 +483,20 @@ async def call_mcp_tool(
         raise e
 
     actual_name = mcp_client.name_mapping.get(lookup_key, lookup_key)
+    params = {"name": actual_name, "arguments": arguments}
+    if getattr(mcp_client, "protocol_version", "") == "2026-07-28":
+        vision = None
+        if "take_photo" in actual_name:
+            vision_url = get_vision_url(conn.config)
+            auth = AuthToken(conn.config["server"]["auth_key"])
+            token = auth.generate_token(conn.headers.get("device-id"))
+            vision = {"url": vision_url, "token": token}
+        params = attach_modern_call_meta(params, vision=vision)
     payload = {
         "jsonrpc": "2.0",
         "id": tool_call_id,
         "method": "tools/call",
-        "params": {"name": actual_name, "arguments": arguments},
+        "params": params,
     }
 
     logger.bind(tag=TAG).info(f"发送客户端mcp工具调用请求: {actual_name}，参数: {args}")

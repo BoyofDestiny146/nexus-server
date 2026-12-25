@@ -12,6 +12,8 @@ from core.providers.tools.device_mcp import (
     send_mcp_initialize_message,
     send_mcp_tools_list_request,
 )
+from core.providers.tools.device_mcp.mcp_protocol import wants_modern_mcp
+from core.providers.tools.device_mcp.mcp_handler import send_mcp_discover_message
 from core.utils.wakeup_word import WakeupWordsConfig
 
 TAG = __name__
@@ -50,10 +52,13 @@ async def handleHelloMessage(conn, msg_json):
         if features.get("mcp"):
             conn.logger.bind(tag=TAG).info("客户端支持MCP")
             conn.mcp_client = MCPClient()
-            # 发送初始化
-            asyncio.create_task(send_mcp_initialize_message(conn))
-            # 发送mcp消息，获取tools列表
-            asyncio.create_task(send_mcp_tools_list_request(conn))
+            if wants_modern_mcp(features):
+                conn.mcp_client.protocol_version = "2026-07-28"
+                asyncio.create_task(send_mcp_discover_message(conn))
+            else:
+                # Legacy devices keep the existing initialize + tools/list race.
+                asyncio.create_task(send_mcp_initialize_message(conn))
+                asyncio.create_task(send_mcp_tools_list_request(conn))
 
     await conn.websocket.send(json.dumps(conn.welcome_msg))
     asyncio.create_task(_cc_push_saved_power_settings(conn))

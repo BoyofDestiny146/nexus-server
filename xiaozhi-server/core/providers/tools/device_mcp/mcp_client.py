@@ -20,6 +20,7 @@ class MCPClient:
         self.next_id = 1
         self.lock = asyncio.Lock()
         self._cached_available_tools = None  # Cache for get_available_tools
+        self.protocol_version = "2024-11-05"
 
     def has_tool(self, name: str) -> bool:
         return name in self.tools
