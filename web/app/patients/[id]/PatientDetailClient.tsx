@@ -687,7 +687,7 @@ function PatientDetailView({ id }: { id: string }) {
               {!activeSamSessionId && (
                 <EmptyState
                   icon={MessageCircle}
-                  title="Select an Ask Sam Discussion"
+                  title="Select an Ask Ashley Discussion"
                   body={
                     samSessions.length > 0
                       ? SAM_CENTER_SELECT_PROMPT
@@ -698,7 +698,7 @@ function PatientDetailView({ id }: { id: string }) {
               {activeSamSessionId && !activeSamSession && (
                 <EmptyState
                   icon={MessageCircle}
-                  title="Select an Ask Sam Discussion"
+                  title="Select an Ask Ashley Discussion"
                   body={SAM_CENTER_SELECT_PROMPT}
                 />
               )}
@@ -706,7 +706,7 @@ function PatientDetailView({ id }: { id: string }) {
                 <EmptyState
                   icon={MessageCircle}
                   title="No messages in this session"
-                  body="This Ask Sam discussion has no completed answers yet."
+                  body="This Ask Ashley discussion has no completed answers yet."
                 />
               )}
               {activeSamSession && activeSamSession.turns.length > 0 && (
@@ -729,7 +729,7 @@ function PatientDetailView({ id }: { id: string }) {
                   title="No messages in this session"
                   body={
                     samSessions.length > 0
-                      ? "When the client speaks to the Watcher, the conversation will stream in here. Or select an Ask Sam Discussion in the left column."
+                      ? "When the client speaks to the Watcher, the conversation will stream in here. Or select an Ask Ashley Discussion in the left column."
                       : "When the client speaks to the Watcher, the conversation will stream in here."
                   }
                 />

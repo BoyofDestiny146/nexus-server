@@ -88,7 +88,7 @@ export function parseVirtualAgentControlId(search: string): string | null {
   return id;
 }
 
-export const INTEGRATION_PRODUCT = "BridgingCare / Ask Sam";
+export const INTEGRATION_PRODUCT = "BridgingCare / Ask Ashley";
 export const CONVERSATION_REVIEW_NOTICE = "Conversation review is not yet available.";
 export const LAST_VERIFIED_COMMUNICATION = "Not available";
 export const AUTHENTICATION_STATUS = "Not verifiable from this dashboard";
@@ -142,7 +142,7 @@ export function assignedModelLabel(storedModel: string | null | undefined): stri
 
 export function assignedModelNote(storedModel: string | null | undefined): string {
   if ((storedModel || "").trim()) {
-    return "Saved on this virtual agent. Ask Sam uses it when this agent is the active integration agent.";
+    return "Saved on this virtual agent. Ask Ashley uses it when this agent is the active integration agent.";
   }
   return "No override is saved. The server default is not written onto this agent.";
 }

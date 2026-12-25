@@ -284,7 +284,7 @@ function CreateVirtualAgentForm() {
               ))}
             </select>
             <p className="mt-1.5 text-[12px] text-slate-muted">
-              Optional. Saved with the existing Ask Sam model endpoint after create. Leave blank to inherit the server default.
+              Optional. Saved with the existing Ask Ashley model endpoint after create. Leave blank to inherit the server default.
             </p>
             {catalogError && <p className="mt-2 text-[13px] text-risk-urgent">{catalogError}</p>}
           </div>

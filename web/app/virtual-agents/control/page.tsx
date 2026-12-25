@@ -152,11 +152,11 @@ function ConversationReview({ agentId }: { agentId: string }) {
               <li key={`${session.sessionId}-${index}`} className="text-[14px] text-slate-deep">
                 <div className="text-[12px] text-slate-muted">Question</div>
                 <div>{turn.question}</div>
-                <div className="mt-1 text-[12px] text-slate-muted">Sam</div>
+                <div className="mt-1 text-[12px] text-slate-muted">Ashley</div>
                 <div>{turn.answer}</div>
                 {turn.followUp ? (
                   <div data-testid="sam-turn-follow-up">
-                    <div className="mt-1 text-[12px] text-slate-muted">{samFollowUpHeading("Sam")}</div>
+                    <div className="mt-1 text-[12px] text-slate-muted">{samFollowUpHeading("Ashley")}</div>
                     <div>{turn.followUp}</div>
                   </div>
                 ) : null}
@@ -267,8 +267,8 @@ function ModelAssignment({
         value={servingModelLabel(model.effectiveModel)}
         note={model.isActiveIntegrationAgent
           ? (model.storedModel
-            ? "Ask Sam answers with the model saved on this agent."
-            : "Ask Sam answers with the server default. No override is saved on this agent.")
+            ? "Ask Ashley answers with the model saved on this agent."
+            : "Ask Ashley answers with the server default. No override is saved on this agent.")
           : "This agent is not serving BridgingCare conversations."}
       />
       <label className="block mt-4 text-[12px] uppercase tracking-[0.12em] text-slate-muted" htmlFor="ask-sam-model">
@@ -457,7 +457,7 @@ function ControlView() {
             <Section kicker="Personality">
               <Field label="Client personality" value={model.personalityTitle} note={model.personalityDetail} />
               <p className="mt-3 text-[13px] text-slate-muted leading-relaxed">
-                Informational only. Ask Sam answers from the portal stay read-only. Watcher voice, speed, and volume are not changed here.
+                Informational only. Ask Ashley answers from the portal stay read-only. Watcher voice, speed, and volume are not changed here.
               </p>
             </Section>
 
@@ -470,7 +470,7 @@ function ControlView() {
               <Field
                 label="Voice-pipeline slot"
                 value={model.voicePipeline}
-                note="Client model slot. Not the Ask Sam server model, and not editable here."
+                note="Client model slot. Not the Ask Ashley server model, and not editable here."
               />
             </Section>
 

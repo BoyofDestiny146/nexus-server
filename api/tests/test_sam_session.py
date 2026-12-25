@@ -166,7 +166,7 @@ async def test_route_rejects_reuse_and_a_failed_generation_writes_nothing(
 
     async def answer(body, **_kwargs):
         if body.get("question") == "fail":
-            raise APIException(503, "Sam is unavailable")
+            raise APIException(503, "Ashley is unavailable")
         return {
             "agentId": "bridgingcare-sam",
             "model": "qwen2.5:3b",
@@ -583,7 +583,7 @@ def test_generation_module_and_phase_2a_reader_stay_separate():
     migration = (API_DIR / "migrations" / "033_sam_follow_up_response.sql").read_text()
     assert "sam_session" not in source
     assert "AiAgentChatHistory" not in source
-    assert "You are Sam, the read-only BridgingCare assistant." in source
+    assert "You are Ashley, the read-only BridgingCare assistant." in source
     assert "cc_virtual_agent_message" not in route
     assert "/sam/follow-up-response" in route
     assert "record_follow_up_response" in route
