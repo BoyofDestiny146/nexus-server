@@ -92,6 +92,7 @@ class MemoryProvider(MemoryProviderBase):
 
         self._chroma = None
         self._collection = None
+        self._http = requests.Session()
         try:
             os.makedirs(self.persist_path, exist_ok=True)
             import chromadb  # lazy import so xiaozhi-server still boots if not installed
@@ -136,7 +137,7 @@ class MemoryProvider(MemoryProviderBase):
         if not text or not text.strip():
             return None
         try:
-            r = requests.post(
+            r = self._http.post(
                 f"{self.ollama_base}/api/embeddings",
                 json={
                     "model": self.embed_model,

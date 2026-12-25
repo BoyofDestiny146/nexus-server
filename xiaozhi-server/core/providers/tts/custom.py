@@ -66,6 +66,9 @@ class TTSProvider(TTSProviderBase):
         logger.bind(tag=TAG).info(
             f"CustomTTS endpoint selected source={url_source} url={safe_tts_url_for_log(self.url)}"
         )
+        # Reuse one HTTP session for this provider instance. Voice, format, and
+        # endpoint stay unchanged; only connection setup is skipped on later sentences.
+        self._http = requests.Session()
 
     def generate_filename(self):
         return os.path.join(self.output_file, f"tts-{datetime.now().date()}@{uuid.uuid4().hex}.{self.format}")
@@ -78,9 +81,9 @@ class TTSProvider(TTSProviderBase):
             request_params[k] = v
 
         if self.method.upper() == "POST":
-            resp = requests.post(self.url, json=request_params, headers=self.headers)
+            resp = self._http.post(self.url, json=request_params, headers=self.headers)
         else:
-            resp = requests.get(self.url, params=request_params, headers=self.headers)
+            resp = self._http.get(self.url, params=request_params, headers=self.headers)
         if resp.status_code == 200:
             if output_file:
                 with open(output_file, "wb") as file:
