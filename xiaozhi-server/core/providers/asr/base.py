@@ -99,8 +99,16 @@ class ASRProviderBase(ABC):
                     loop = asyncio.new_event_loop()
                     asyncio.set_event_loop(loop)
                     try:
+                        # Sherpa can consume the PCM already decoded above.
+                        # Other ASR providers still receive the original packets.
+                        if getattr(self, "accepts_decoded_pcm", False):
+                            asr_input = pcm_data
+                            asr_format = "pcm"
+                        else:
+                            asr_input = asr_audio_task
+                            asr_format = conn.audio_format
                         result = loop.run_until_complete(
-                            self.speech_to_text(asr_audio_task, conn.session_id, conn.audio_format)
+                            self.speech_to_text(asr_input, conn.session_id, asr_format)
                         )
                         end_time = time.monotonic()
                         logger.bind(tag=TAG).info(f"ASR耗时: {end_time - start_time:.3f}s")

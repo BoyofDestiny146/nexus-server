@@ -85,6 +85,8 @@ class ASRProvider(ASRProviderBase):
         self.model_dir = config.get("model_dir")
         self.output_dir = config.get("output_dir")
         self.delete_audio_file = delete_audio_file
+        # handle_voice_stop already decoded Opus to 16 kHz mono PCM.
+        self.accepts_decoded_pcm = True
         # careconnect: language for Whisper decoding (English by default so the
         # physical Watcher's English speech is transcribed as English, not CJK).
         self.language = config.get("language", "en")
@@ -178,27 +180,49 @@ class ASRProvider(ASRProviderBase):
             samples_float32 = samples_float32 / 32768
             return samples_float32, f.getframerate()
 
+    def pcm_frames_to_samples(self, pcm_data: List[bytes]) -> Tuple[np.ndarray, int]:
+        """Convert 16-bit little-endian PCM frames to the same float32 waveform
+        that ``read_wave`` produced from the temp WAV.
+
+        Sample rate stays 16 kHz, matching ``save_audio_to_file``. An odd trailing
+        byte is dropped so the buffer stays aligned to 16-bit samples.
+        """
+        combined = b"".join(pcm_data) if pcm_data else b""
+        if len(combined) % 2 != 0:
+            combined = combined[:-1]
+        if not combined:
+            return np.zeros(0, dtype=np.float32), 16000
+        samples_int16 = np.frombuffer(combined, dtype=np.int16)
+        samples_float32 = samples_int16.astype(np.float32) / 32768
+        return samples_float32, 16000
+
     async def speech_to_text(
         self, opus_data: List[bytes], session_id: str, audio_format="opus"
     ) -> Tuple[Optional[str], Optional[str]]:
         """语音转文本主处理逻辑"""
         file_path = None
         try:
-            # 保存音频文件
-            start_time = time.time()
             if audio_format == "pcm":
                 pcm_data = opus_data
             else:
                 pcm_data = self.decode_opus(opus_data)
-            file_path = self.save_audio_to_file(pcm_data, session_id)
-            logger.bind(tag=TAG).debug(
-                f"音频文件保存耗时: {time.time() - start_time:.3f}s | 路径: {file_path}"
-            )
+
+            # Keep a debug WAV only when delete_audio is false. Recognition
+            # itself uses the in-memory PCM, so the default path writes no temp file.
+            if not self.delete_audio_file:
+                start_time = time.time()
+                file_path = self.save_audio_to_file(pcm_data, session_id)
+                logger.bind(tag=TAG).debug(
+                    f"音频文件保存耗时: {time.time() - start_time:.3f}s | 路径: {file_path}"
+                )
+
+            samples, sample_rate = self.pcm_frames_to_samples(pcm_data)
+            if samples.size == 0:
+                return "", file_path
 
             # 语音识别
             start_time = time.time()
             s = self.model.create_stream()
-            samples, sample_rate = self.read_wave(file_path)
             s.accept_waveform(sample_rate, samples)
             self.model.decode_stream(s)
             text = s.result.text
