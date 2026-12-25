@@ -1,0 +1,12 @@
+-- Migration 034: Ashley display rename — no schema change
+--
+-- The preserve/ashley-rename-20261225 change updates user-visible strings
+-- from Sam to Ashley. The stored agent id remains bridgingcare-sam so
+-- existing sessions, knowledge bindings, and BridgingCare mappings stay valid.
+--
+-- This file is a record only. There is no ALTER/UPDATE to apply.
+-- DO NOT EXECUTE as a data rewrite. Do not rename bridgingcare-sam in the
+-- database without a separate George and Ted approval.
+--
+-- Rollback: revert the application commit that changed the display strings.
+-- No database rollback is required.
