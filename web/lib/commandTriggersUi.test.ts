@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { parseTriggerLibraryId, triggerLibraryHref } from "./triggerLibraryPath.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -21,6 +22,18 @@ test("Triggers library page supports create, search, duplicate, and assigned age
   assert.match(page, /\/trigger-libraries/);
   assert.match(page, /Duplicate/);
   assert.match(page, /assigned/);
+});
+
+test("Open uses the dummy trigger page so Caddy does not serve Client detail", () => {
+  const page = readFileSync(join(here, "../app/triggers/page.tsx"), "utf8");
+  const client = readFileSync(join(here, "../app/triggers/[id]/TriggerLibraryClient.tsx"), "utf8");
+  assert.match(page, /triggerLibraryHref\(row\.id\)/);
+  assert.doesNotMatch(page, /href=\{`\/triggers\/\$\{row\.id\}`\}/);
+  assert.match(client, /parseTriggerLibraryId/);
+  assert.equal(triggerLibraryHref(1), "/triggers/_/?id=1");
+  assert.equal(parseTriggerLibraryId("/careconnect/triggers/_/", "?id=1"), "1");
+  assert.equal(parseTriggerLibraryId("/careconnect/triggers/1/", ""), "1");
+  assert.equal(parseTriggerLibraryId("/careconnect/triggers/_/", ""), null);
 });
 
 test("Virtual and solid agent pages include a Triggers section", () => {

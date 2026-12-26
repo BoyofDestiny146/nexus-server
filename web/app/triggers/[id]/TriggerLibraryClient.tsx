@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { apiDelete, apiGet, apiPost, apiPut, ApiError } from "@/lib/api";
+import { parseTriggerLibraryId } from "@/lib/triggerLibraryPath";
 import { AppShell, PageHeader } from "@/components/AppShell";
 import { RequireAuth } from "@/components/RequireAuth";
 import { Modal } from "@/components/Modal";
@@ -52,13 +53,6 @@ const EMPTY = {
   enabled: true,
 };
 
-function libraryIdFromPath(paramId: string): string {
-  if (typeof window === "undefined") return paramId;
-  const parts = window.location.pathname.split("/").filter(Boolean);
-  const idx = parts.indexOf("triggers");
-  return idx >= 0 && parts[idx + 1] ? parts[idx + 1] : paramId;
-}
-
 export default function TriggerLibraryClient() {
   return (
     <RequireAuth>
@@ -71,7 +65,7 @@ export default function TriggerLibraryClient() {
 
 function LibraryView() {
   const params = useParams<{ id: string }>();
-  const id = libraryIdFromPath(params.id);
+  const [id, setId] = useState<string | null>(null);
   const [library, setLibrary] = useState<LibraryDetail | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +75,14 @@ function LibraryView() {
   const [testUtterance, setTestUtterance] = useState("Display video zone");
   const [testAgent, setTestAgent] = useState("");
   const [testResult, setTestResult] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const fromUrl = parseTriggerLibraryId(window.location.pathname, window.location.search);
+    const nextId = fromUrl ?? (params?.id && params.id !== "_" ? params.id : null);
+    setId(nextId);
+    if (!nextId) setError("Library id is missing.");
+  }, [params?.id]);
 
   const reload = useCallback(async () => {
     if (!id || id === "_") return;
@@ -179,6 +181,9 @@ function LibraryView() {
       />
       <section className="px-8 md:px-12 py-8 space-y-6">
         {error && <div className="card p-6 border-risk-urgent/30 bg-risk-urgent/5 text-risk-urgent text-[14px]">{error}</div>}
+        {!library && !error && (
+          <div className="card p-8 text-[13px] text-slate-muted">Loading library…</div>
+        )}
         {library && (
           <>
             <div className="card p-5">

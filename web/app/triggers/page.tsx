@@ -9,6 +9,7 @@ import { RequireAuth } from "@/components/RequireAuth";
 import { EmptyState } from "@/components/EmptyState";
 import { Modal } from "@/components/Modal";
 import { classNames } from "@/lib/format";
+import { triggerLibraryHref } from "@/lib/triggerLibraryPath";
 
 interface AssignedAgent {
   agentId: string;
@@ -131,7 +132,7 @@ function TriggersView() {
               <li key={row.id} className="card p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <Link href={`/triggers/${row.id}`} className="display-3 text-slate-deep hover:underline">{row.name}</Link>
+                    <Link href={triggerLibraryHref(row.id)} className="display-3 text-slate-deep hover:underline">{row.name}</Link>
                     <p className="mt-1 text-[13px] text-slate-muted">{row.description || "—"}</p>
                     <div className="mt-2 text-[11px] uppercase tracking-[0.12em] text-slate-muted">
                       {row.enabled ? "Enabled" : "Disabled"} · revision {row.revision} · {row.assignedCount} assigned
@@ -145,7 +146,7 @@ function TriggersView() {
                   <Zap size={16} className="text-teal shrink-0 mt-1" />
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
-                  <Link href={`/triggers/${row.id}`} className="btn-secondary text-[12px]">Open</Link>
+                  <Link href={triggerLibraryHref(row.id)} className="btn-secondary text-[12px]">Open</Link>
                   <button type="button" className="btn-secondary text-[12px]" onClick={() => void duplicate(row)}>
                     <Copy size={12} /> Duplicate
                   </button>
