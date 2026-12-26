@@ -14,6 +14,7 @@ from ..command_trigger import (
     evaluate_utterance,
     list_history,
 )
+from ..trigger_zones import zone_names
 from ..command_trigger_library import (
     agent_trigger_section,
     assign_library,
@@ -81,6 +82,7 @@ class TriggerIn(BaseModel):
     actions: list[dict[str, Any]] | None = None
     messageText: str | None = Field(default=None, max_length=240)
     mediaId: str | None = Field(default=None, max_length=80)
+    zoneName: str | None = Field(default=None, max_length=64)
 
 
 class TriggerPatch(BaseModel):
@@ -100,6 +102,7 @@ class TriggerPatch(BaseModel):
     actions: list[dict[str, Any]] | None = None
     messageText: str | None = Field(default=None, max_length=240)
     mediaId: str | None = Field(default=None, max_length=80)
+    zoneName: str | None = Field(default=None, max_length=64)
 
 
 class AssignIn(BaseModel):
@@ -158,6 +161,7 @@ async def library_meta(
         "integrations": ["revel"],
         "matchingMethods": ["exact", "keyword", "ai_intent"],
         "commands": await approved_commands(db, "revel"),
+        "zones": zone_names(),
         "laterIntegrations": ["homey", "plugs", "lighting", "bridgingcare", "mcp", "reminders"],
         "libraryTypes": ["device_interaction", "care_wellness"],
         "actionTypes": [

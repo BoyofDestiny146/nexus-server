@@ -38,6 +38,7 @@ from .models import (
     CcVirtualAgentBinding,
 )
 from .revel_nexus import normalize_mac
+from .trigger_zones import apply_zone_name, zone_for_command
 
 SOURCE_ASSIGNED = "assigned"
 SOURCE_COPIED = "copied"
@@ -61,6 +62,7 @@ def _public_item(row: CcTriggerLibraryItem) -> dict[str, Any]:
         "cooldownSeconds": row.cooldown_seconds,
         "enabled": bool(row.enabled),
         "actionsJson": row.actions_json,
+        "zoneName": zone_for_command(row.command_name),
     }
     item["actions"] = load_actions(row.actions_json, item)
     return item
@@ -85,6 +87,7 @@ def _public_agent_trigger(row: CcAgentTrigger) -> dict[str, Any]:
         "cooldownSeconds": row.cooldown_seconds,
         "enabled": bool(row.enabled),
         "actionsJson": row.actions_json,
+        "zoneName": zone_for_command(row.command_name),
     }
     item["actions"] = load_actions(row.actions_json, item)
     return item
@@ -374,6 +377,8 @@ async def _prepare_item_fields(
     require_agent: bool,
 ) -> dict[str, Any]:
     library_type = parse_library_type(library_type)
+    if library_type == LIBRARY_DEVICE:
+        payload = apply_zone_name(payload)
     allowed = await approved_commands(db, INTEGRATION_REVEL)
     actions = normalize_actions(
         payload.get("actions"),
@@ -476,6 +481,8 @@ async def update_library_item(
     current = _public_item(row)
     library_type = library.library_type or LIBRARY_DEVICE
     merged = _actions_payload_for_update(library_type, current, payload)
+    if "zoneName" not in payload:
+        merged.pop("zoneName", None)
     fields = await _prepare_item_fields(db, merged, library_type=library_type, require_agent=False)
     command_changed = (
         current.get("commandName") != fields["command_name"]
@@ -785,6 +792,8 @@ async def update_agent_trigger(
     current = _public_agent_trigger(row)
     library_type = LIBRARY_CARE if current.get("integration") == LIBRARY_CARE else LIBRARY_DEVICE
     merged = _actions_payload_for_update(library_type, current, {**payload, "agentId": agent_id})
+    if "zoneName" not in payload:
+        merged.pop("zoneName", None)
     fields = await _prepare_item_fields(db, merged, library_type=library_type, require_agent=True)
     row.name = fields["name"]
     row.description = fields["description"]

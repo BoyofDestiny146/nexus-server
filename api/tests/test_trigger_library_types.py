@@ -128,6 +128,52 @@ async def test_structured_device_fields_generate_payload(client: AsyncClient, ad
 
 
 @pytest.mark.asyncio
+async def test_zone_name_builds_command_and_json(client: AsyncClient, admin_token: str):
+    created = await client.post(
+        "/api/trigger-libraries",
+        json={"name": "Zones", "libraryType": "device_interaction"},
+        headers=_auth(admin_token),
+    )
+    library_id = created.json()["data"]["id"]
+    cases = (
+        ("Ashely_Video", "nexus_show_ashely_video"),
+        ("Ashely_Images", "nexus_show_ashely_images"),
+        ("Default_Content", "nexus_show_default_content"),
+    )
+    for zone, command in cases:
+        added = await client.post(
+            f"/api/trigger-libraries/{library_id}/triggers",
+            json={
+                "name": zone,
+                "description": f"Show {zone}",
+                "phrases": [zone, f"show {zone}"],
+                "matchingMethod": "keyword",
+                "zoneName": zone,
+            },
+            headers=_auth(admin_token),
+        )
+        assert added.json()["code"] == 0, added.json()
+        item = added.json()["data"]
+        assert item["zoneName"] == zone
+        assert item["commandName"] == command
+        assert item["arguments"] == {"v": 1}
+        assert item["description"] == f"Show {zone}"
+    rejected = await client.post(
+        f"/api/trigger-libraries/{library_id}/triggers",
+        json={
+            "name": "Unknown",
+            "phrases": ["unknown"],
+            "matchingMethod": "keyword",
+            "zoneName": "Trivia",
+        },
+        headers=_auth(admin_token),
+    )
+    assert rejected.json()["code"] != 0
+    meta = await client.get("/api/trigger-libraries/meta", headers=_auth(admin_token))
+    assert meta.json()["data"]["zones"] == ["Ashely_Video", "Ashely_Images", "Default_Content"]
+
+
+@pytest.mark.asyncio
 async def test_care_library_does_not_require_json_or_revel_command(client: AsyncClient, admin_token: str):
     created = await client.post(
         "/api/trigger-libraries",

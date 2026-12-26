@@ -7,6 +7,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { apiDelete, apiGet, apiPost, apiPut, ApiError } from "@/lib/api";
 import { parseTriggerLibraryId } from "@/lib/triggerLibraryPath";
 import { defaultTriggerArguments, formatTriggerArguments } from "@/lib/triggerCommandArgs";
+import { ZONE_NAMES, commandForZone, parseKeywords, zoneForCommand } from "@/lib/triggerZones";
 import { AppShell, PageHeader } from "@/components/AppShell";
 import { RequireAuth } from "@/components/RequireAuth";
 import { Modal } from "@/components/Modal";
@@ -39,6 +40,7 @@ interface TriggerItem {
   priority: number;
   cooldownSeconds: number;
   enabled: boolean;
+  zoneName?: string | null;
   actions?: TriggerAction[];
 }
 
@@ -57,6 +59,7 @@ interface LibraryDetail {
 interface Meta {
   commands: string[];
   matchingMethods: string[];
+  zones?: string[];
 }
 
 const MESSAGE_COMMANDS = new Set(["revel_show_message", "nexus_show_message"]);
@@ -66,9 +69,10 @@ const EMPTY = {
   name: "",
   description: "",
   phrases: "",
-  matchingMethod: "exact",
-  commandName: "revel_show_ashely_video",
-  arguments: formatTriggerArguments("revel_show_ashely_video"),
+  matchingMethod: "keyword",
+  zoneName: "Ashely_Video",
+  commandName: "nexus_show_ashely_video",
+  arguments: formatTriggerArguments("nexus_show_ashely_video"),
   spokenResponse: "",
   messageText: "",
   mediaId: "",
@@ -136,15 +140,27 @@ function LibraryView() {
   useEffect(() => { void reload(); }, [reload]);
 
   function openCreate() {
-    const commandName = meta?.commands[0] || EMPTY.commandName;
+    const zoneName = (meta?.zones && meta.zones[0]) || EMPTY.zoneName;
+    const commandName = commandForZone(zoneName) || EMPTY.commandName;
     setEditing(null);
     setForm({
       ...EMPTY,
-      matchingMethod: careLibrary ? "keyword" : "exact",
+      matchingMethod: "keyword",
+      zoneName,
       commandName,
       arguments: formatTriggerArguments(commandName),
     });
     setEditorOpen(true);
+  }
+
+  function changeZone(zoneName: string) {
+    const commandName = commandForZone(zoneName) || form.commandName;
+    setForm({
+      ...form,
+      zoneName,
+      commandName,
+      arguments: formatTriggerArguments(commandName),
+    });
   }
 
   function changeCommand(commandName: string) {
@@ -152,6 +168,7 @@ function LibraryView() {
     setForm({
       ...form,
       commandName,
+      zoneName: zoneForCommand(commandName) || form.zoneName,
       arguments: formatTriggerArguments(commandName),
       messageText: typeof defaults.text === "string" ? defaults.text : form.messageText,
       mediaId: typeof defaults.mediaId === "string" ? defaults.mediaId : form.mediaId,
@@ -168,6 +185,7 @@ function LibraryView() {
       description: item.description || "",
       phrases: item.phrases.join("\n"),
       matchingMethod: item.matchingMethod,
+      zoneName: item.zoneName || zoneForCommand(item.commandName) || "",
       commandName: item.commandName,
       arguments: JSON.stringify(item.arguments || {}, null, 2),
       spokenResponse: item.spokenResponse || "",
@@ -219,40 +237,29 @@ function LibraryView() {
     return actions;
   }
 
-  function deviceActions(parsed: Record<string, unknown>) {
-    const actions: TriggerAction[] = [];
-    if (form.spokenResponse.trim()) {
-      actions.push({ type: "spoken_response", order: 10, condition: "always", text: form.spokenResponse.trim() });
-    }
-    actions.push({
-      type: "device_command",
-      order: 20,
-      condition: "always",
-      commandName: form.commandName,
-      arguments: parsed,
-      messageText: form.messageText,
-      mediaId: form.mediaId,
-    });
-    return actions;
-  }
-
   async function save() {
+    const keywords = parseKeywords(form.phrases);
+    const triggerName = form.name.trim() || form.description.trim() || keywords[0] || "";
     let parsed: Record<string, unknown> = {};
     if (!careLibrary) {
-      try {
-        parsed = JSON.parse(form.arguments || "{}");
-      } catch {
-        setError("Arguments must be valid JSON.");
-        return;
+      if (form.showAdvanced) {
+        try {
+          parsed = JSON.parse(form.arguments || "{}");
+        } catch {
+          setError("Arguments must be valid JSON.");
+          return;
+        }
+        if (MESSAGE_COMMANDS.has(form.commandName)) parsed = { ...parsed, v: parsed.v ?? 1, text: form.messageText };
+        if (MEDIA_COMMANDS.has(form.commandName)) parsed = { ...parsed, v: parsed.v ?? 1, mediaId: form.mediaId };
+      } else {
+        parsed = { v: 1 };
       }
-      if (MESSAGE_COMMANDS.has(form.commandName)) parsed = { ...parsed, v: parsed.v ?? 1, text: form.messageText };
-      if (MEDIA_COMMANDS.has(form.commandName)) parsed = { ...parsed, v: parsed.v ?? 1, mediaId: form.mediaId };
     }
     const body = careLibrary
       ? {
-          name: form.name,
+          name: triggerName,
           description: form.description || null,
-          phrases: form.phrases.split("\n").map((p) => p.trim()).filter(Boolean),
+          phrases: keywords,
           matchingMethod: form.matchingMethod,
           spokenResponse: form.spokenResponse || null,
           priority: Number(form.priority) || 0,
@@ -261,12 +268,13 @@ function LibraryView() {
           actions: careActions(),
         }
       : {
-          name: form.name,
+          name: triggerName,
           description: form.description || null,
-          phrases: form.phrases.split("\n").map((p) => p.trim()).filter(Boolean),
-          matchingMethod: form.matchingMethod,
+          phrases: keywords,
+          matchingMethod: form.matchingMethod || "keyword",
           integration: "revel",
-          commandName: form.commandName,
+          zoneName: form.showAdvanced ? undefined : form.zoneName,
+          commandName: form.showAdvanced ? form.commandName : commandForZone(form.zoneName),
           arguments: parsed,
           messageText: form.messageText,
           mediaId: form.mediaId,
@@ -274,7 +282,6 @@ function LibraryView() {
           priority: Number(form.priority) || 0,
           cooldownSeconds: Number(form.cooldownSeconds) || 0,
           enabled: form.enabled,
-          actions: deviceActions(parsed),
         };
     try {
       if (editing) await apiPut(`/trigger-libraries/${id}/triggers/${editing.id}`, body);
@@ -351,7 +358,7 @@ function LibraryView() {
                     <li key={item.id} className="px-5 py-3 flex items-center justify-between gap-3">
                       <button type="button" className="text-left" onClick={() => openEdit(item)}>
                         <div className="text-slate-deep">{item.name}</div>
-                        <div className="text-[12px] text-slate-muted">{item.phrases.join(" · ")} · {careLibrary ? "Care & Wellness" : item.commandName}</div>
+                        <div className="text-[12px] text-slate-muted">{item.phrases.join(" · ")} · {careLibrary ? "Care & Wellness" : (item.zoneName || item.commandName)}</div>
                       </button>
                       <button type="button" className="btn-ghost" onClick={() => void apiDelete(`/trigger-libraries/${id}/triggers/${item.id}`).then(reload)} aria-label={`Delete ${item.name}`}>
                         <Trash2 size={14} />
@@ -376,10 +383,15 @@ function LibraryView() {
       <Modal open={editorOpen} title={editing ? "Edit trigger" : "New trigger"} onClose={() => setEditorOpen(false)}>
         <div className="space-y-3">
           <input className="input" placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          <textarea className="input min-h-24" placeholder="One phrase per line" value={form.phrases} onChange={(e) => setForm({ ...form, phrases: e.target.value })} />
-          <select className="input" value={form.matchingMethod} onChange={(e) => setForm({ ...form, matchingMethod: e.target.value })}>
-            {(meta?.matchingMethods || ["exact", "keyword", "ai_intent"]).map((item) => <option key={item} value={item}>{item}</option>)}
-          </select>
+          <textarea className="input min-h-24" placeholder={careLibrary ? "One phrase per line" : "Keywords, one per line"} value={form.phrases} onChange={(e) => setForm({ ...form, phrases: e.target.value })} aria-label={careLibrary ? "Phrases" : "Keywords"} />
+          {!careLibrary && (
+            <input className="input" placeholder="Description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} aria-label="Description" />
+          )}
+          {careLibrary && (
+            <select className="input" value={form.matchingMethod} onChange={(e) => setForm({ ...form, matchingMethod: e.target.value })}>
+              {(meta?.matchingMethods || ["exact", "keyword", "ai_intent"]).map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          )}
           {careLibrary ? (
             <>
               <label className="flex items-center gap-2 text-[13px]">
@@ -415,24 +427,31 @@ function LibraryView() {
             </>
           ) : (
             <>
-              <select className="input" value={form.commandName} onChange={(e) => changeCommand(e.target.value)} aria-label="Command">
-                {(meta?.commands || []).map((item) => <option key={item} value={item}>{item}</option>)}
+              <select className="input" value={form.zoneName} onChange={(e) => changeZone(e.target.value)} aria-label="Zone name">
+                {(meta?.zones || ZONE_NAMES).map((item) => <option key={item} value={item}>{item}</option>)}
               </select>
-              {MESSAGE_COMMANDS.has(form.commandName) && (
-                <input className="input" placeholder="Message text" value={form.messageText} onChange={(e) => setForm({ ...form, messageText: e.target.value })} aria-label="Message text" />
-              )}
-              {MEDIA_COMMANDS.has(form.commandName) && (
-                <input className="input" placeholder="Media id" value={form.mediaId} onChange={(e) => setForm({ ...form, mediaId: e.target.value })} aria-label="Media id" />
-              )}
               <button type="button" className="btn-ghost text-[12px]" onClick={() => setForm({ ...form, showAdvanced: !form.showAdvanced })}>
                 {form.showAdvanced ? "Hide advanced JSON" : "Advanced JSON"}
               </button>
               {form.showAdvanced && (
-                <textarea className="input min-h-20 font-mono text-[12px]" value={form.arguments} onChange={(e) => setForm({ ...form, arguments: e.target.value })} aria-label="Arguments JSON" />
+                <>
+                  <select className="input" value={form.commandName} onChange={(e) => changeCommand(e.target.value)} aria-label="Command">
+                    {(meta?.commands || []).map((item) => <option key={item} value={item}>{item}</option>)}
+                  </select>
+                  {MESSAGE_COMMANDS.has(form.commandName) && (
+                    <input className="input" placeholder="Message text" value={form.messageText} onChange={(e) => setForm({ ...form, messageText: e.target.value })} aria-label="Message text" />
+                  )}
+                  {MEDIA_COMMANDS.has(form.commandName) && (
+                    <input className="input" placeholder="Media id" value={form.mediaId} onChange={(e) => setForm({ ...form, mediaId: e.target.value })} aria-label="Media id" />
+                  )}
+                  <textarea className="input min-h-20 font-mono text-[12px]" value={form.arguments} onChange={(e) => setForm({ ...form, arguments: e.target.value })} aria-label="Arguments JSON" />
+                </>
               )}
             </>
           )}
-          <input className="input" placeholder="Optional spoken response" value={form.spokenResponse} onChange={(e) => setForm({ ...form, spokenResponse: e.target.value })} />
+          {careLibrary && (
+            <input className="input" placeholder="Optional spoken response" value={form.spokenResponse} onChange={(e) => setForm({ ...form, spokenResponse: e.target.value })} />
+          )}
           <div className="flex justify-end gap-2">
             <button type="button" className="btn-secondary" onClick={() => setEditorOpen(false)}>Cancel</button>
             <button type="button" className="btn-primary" onClick={() => void save()}>Save</button>

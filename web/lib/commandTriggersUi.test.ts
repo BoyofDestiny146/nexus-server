@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseTriggerLibraryId, triggerLibraryHref } from "./triggerLibraryPath.ts";
 import { defaultTriggerArguments, formatTriggerArguments } from "./triggerCommandArgs.ts";
+import { commandForZone, parseKeywords, zoneForCommand } from "./triggerZones.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -49,21 +50,22 @@ test("Open uses the dummy trigger page so Caddy does not serve Client detail", (
   assert.equal(parseTriggerLibraryId("/careconnect/triggers/_/", ""), null);
 });
 
-test("Selecting a command autofills editable versioned arguments", () => {
+test("Device Interaction form asks for keywords, description, and zone name", () => {
   const client = readFileSync(join(here, "../app/triggers/[id]/TriggerLibraryClient.tsx"), "utf8");
-  assert.match(client, /formatTriggerArguments/);
-  assert.match(client, /changeCommand/);
-  assert.match(client, /aria-label="Arguments JSON"/);
+  assert.match(client, /aria-label=\{careLibrary \? "Phrases" : "Keywords"\}/);
+  assert.match(client, /aria-label="Description"/);
+  assert.match(client, /aria-label="Zone name"/);
+  assert.match(client, /Ashely_Video|ZONE_NAMES/);
   assert.match(client, /Advanced JSON/);
-  assert.match(client, /Message text/);
-  assert.match(client, /Media id/);
-  assert.deepEqual(defaultTriggerArguments("revel_get_status"), {});
+  assert.match(client, /aria-label="Arguments JSON"/);
+  assert.match(client, /zoneName: form.showAdvanced \? undefined : form.zoneName/);
+  assert.doesNotMatch(client, /placeholder="One phrase per line" value=\{form.phrases\}/);
+  assert.equal(commandForZone("Ashely_Video"), "nexus_show_ashely_video");
+  assert.equal(commandForZone("Ashely_Images"), "nexus_show_ashely_images");
+  assert.equal(commandForZone("Default_Content"), "nexus_show_default_content");
+  assert.equal(zoneForCommand("revel_show_ashely_video"), "Ashely_Video");
+  assert.deepEqual(parseKeywords("video\nshow video, display video"), ["video", "show video", "display video"]);
   assert.deepEqual(defaultTriggerArguments("nexus_show_ashely_video"), { v: 1 });
-  assert.deepEqual(defaultTriggerArguments("revel_show_ashely_video"), { v: 1 });
-  assert.deepEqual(defaultTriggerArguments("revel_show_message"), { v: 1, text: "" });
-  assert.deepEqual(defaultTriggerArguments("nexus_show_image"), { v: 1, mediaId: "" });
-  assert.deepEqual(defaultTriggerArguments("revel_play_video"), { v: 1, mediaId: "" });
-  assert.deepEqual(defaultTriggerArguments("nexus_custom_zone"), { v: 1 });
   assert.equal(formatTriggerArguments("nexus_show_ashely_video"), '{\n  "v": 1\n}');
 });
 
