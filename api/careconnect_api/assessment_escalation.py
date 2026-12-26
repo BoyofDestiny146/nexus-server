@@ -82,16 +82,32 @@ async def _escalation_task(agent_id: str, content: str, message_id: int) -> None
                     profile_id,
                 )
                 return
+            phrases = configured_phrases(load_profile(agent.profile_json).get("escalationPhrases"))
+            hits = matching_escalation_phrases(content, phrases)
+            if not hits:
+                return
+            from .bridgingcare_events import send_escalation_event
+
+            notify = await send_escalation_event(
+                session,
+                agent_id=agent_id,
+                message_id=message_id,
+                phrase=hits[0],
+                utterance=content,
+            )
+            log.info(
+                "escalation call-tree json agent=%s message=%s status=%s posted=%s",
+                agent_id,
+                message_id,
+                notify.get("status"),
+                notify.get("posted"),
+            )
             if not assess_on_escalation_phrases(agent.profile_json):
                 log.info(
                     "escalation skip agent=%s message=%s reason=assess_on_escalation_disabled",
                     agent_id,
                     message_id,
                 )
-                return
-            phrases = configured_phrases(load_profile(agent.profile_json).get("escalationPhrases"))
-            hits = matching_escalation_phrases(content, phrases)
-            if not hits:
                 return
             claimed = await claim_escalation_message(agent_id, message_id)
             if not claimed:

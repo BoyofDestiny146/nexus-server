@@ -262,6 +262,53 @@ async def run_trigger_actions(
     results: list[dict[str, Any]] = []
     spoken = None
     device_result = None
+    portal_report = None
+    care_match = str(trigger.get("libraryType") or trigger.get("commandName") or "") in {
+        "care_wellness",
+        "care_wellness_assessment",
+    } or any(str(item.get("type")) in {ACTION_ASSESSMENT, ACTION_PORTAL} for item in actions)
+    if care_match:
+        from .bridgingcare_events import request_trigger_report
+
+        portal_report = await request_trigger_report(
+            db,
+            agent_id=agent_id,
+            event_id=event.id,
+            trigger_name=str(trigger.get("name") or ""),
+            matched_phrase=str(trigger.get("matchedPhrase") or ""),
+            utterance=utterance,
+            library_type=str(trigger.get("libraryType") or "care_wellness"),
+            dry_run=dry_run,
+        )
+        if portal_report.get("message"):
+            spoken = portal_report["message"]
+        display_text = portal_report.get("displayText")
+        if display_text and mac and not dry_run:
+            device_result = await execute_device(
+                {"commandName": "nexus_show_message", "arguments": {"v": 1, "text": display_text}},
+                mac=mac,
+                dry_run=False,
+            )
+            portal_report["display"] = {
+                "attempted": True,
+                "apiAccepted": bool(device_result.get("apiAccepted")),
+                "reason": device_result.get("reason"),
+            }
+        await _record_action(
+            db,
+            event.id,
+            {"type": "portal_report", "order": 5},
+            str(portal_report.get("status") or "held"),
+            portal_report,
+        )
+        results.append(
+            {
+                "type": "portal_report",
+                "order": 5,
+                "status": portal_report.get("status"),
+                "result": portal_report,
+            }
+        )
     for action in sorted(actions, key=lambda item: int(item.get("order") or 0)):
         action_type = str(action.get("type"))
         allowed, reason = _condition_allows(action, assessment)
@@ -273,7 +320,8 @@ async def run_trigger_actions(
             results.append({"type": action_type, "order": action.get("order"), "status": "skipped", "result": result})
             continue
         if action_type == ACTION_SPOKEN:
-            spoken = action.get("text")
+            if not (portal_report and portal_report.get("message")):
+                spoken = action.get("text")
             result = {"status": "completed", "text": spoken}
         elif action_type == ACTION_DEVICE:
             device_result = await execute_device(action, mac=mac, dry_run=dry_run)
@@ -301,5 +349,6 @@ async def run_trigger_actions(
         "spokenResponse": spoken,
         "device": device_result,
         "assessment": assessment,
+        "portalReport": portal_report,
         "actions": results,
     }

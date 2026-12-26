@@ -1113,3 +1113,32 @@ class CcCareNotification(Base):
     created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
 
 
+class CcBridgingcareEvent(Base):
+    """Local record of a Nexus escalation or trigger-report JSON event.
+
+    Payload JSON never stores the BridgingCare API key. Status held means
+    the event was built and not posted.
+    """
+
+    __tablename__ = "cc_bridgingcare_event"
+    __table_args__ = (
+        UniqueConstraint("event_key", name="uq_cc_bridgingcare_event_key"),
+        Index("idx_cc_bridgingcare_event_agent", "agent_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    event_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    agent_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+
+

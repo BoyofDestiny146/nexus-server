@@ -682,6 +682,7 @@ async def evaluate_utterance(
     base["eventId"] = ran.get("eventId")
     base["actions"] = ran.get("actions") or []
     base["assessment"] = ran.get("assessment")
+    base["portalReport"] = ran.get("portalReport")
     if not dry_run:
         _mark_fire(trigger, agent_id)
     await _record_history(

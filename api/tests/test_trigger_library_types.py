@@ -243,8 +243,8 @@ async def test_multiple_actions_wait_for_assessment_and_simulate_notification(
     assert hit["matched"] is True
     assert hit["handled"] is True
     types = [row["type"] for row in hit["actions"]]
-    assert types == ["spoken_response", "care_wellness_assessment", "caregiver_notification"]
-    notify = hit["actions"][2]["result"]
+    assert types == ["portal_report", "spoken_response", "care_wellness_assessment", "caregiver_notification"]
+    notify = hit["actions"][3]["result"]
     assert notify["deliveryConfirmed"] is False
     assert notify["status"] in {"simulated", "unavailable"}
     assert notify["status"] != "delivered"

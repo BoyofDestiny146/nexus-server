@@ -145,6 +145,8 @@ class Settings(BaseSettings):
     # Never transmit unless BRIDGINGCARE_EXECUTE_ENABLED / CC_BRIDGINGCARE_EXECUTE_ENABLED.
     bridgingcare_ingest_url: str = ""
     bridgingcare_execute_enabled: bool = False
+    # Escalation and trigger-report JSON. Independent of scheduled assessment delivery.
+    bridgingcare_event_execute_enabled: bool = False
     bridgingcare_api_key_file: Path = CFG_DIR / "bridgingcare-api-key-absent"
     # Inbound M2M for GET assessment-config. Identifier is not a secret.
     # Hash file is installed by hand (bcrypt only). Do not auto-create —
