@@ -766,3 +766,88 @@ class KnowledgeChunk(Base):
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
     )
+
+
+class CcCommandTrigger(Base):
+    """Admin-defined voice command trigger. First integration is Revel."""
+
+    __tablename__ = "cc_command_trigger"
+    __table_args__ = (
+        Index("idx_cc_command_trigger_agent", "agent_id"),
+        Index("idx_cc_command_trigger_integration", "integration"),
+        Index("idx_cc_command_trigger_enabled", "enabled"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    phrases_json: Mapped[str] = mapped_column(Text, nullable=False)
+    matching_method: Mapped[str] = mapped_column(String(16), nullable=False)
+    integration: Mapped[str] = mapped_column(String(32), nullable=False)
+    command_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    arguments_json: Mapped[str] = mapped_column(Text, nullable=False)
+    agent_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    device_mac: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    target_display: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    spoken_response: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    priority: Mapped[int] = mapped_column(Integer, default=0)
+    cooldown_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[int] = mapped_column(SmallInteger, default=1)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CcCommandApproved(Base):
+    """Approved custom template command names. No arbitrary APIs."""
+
+    __tablename__ = "cc_command_approved"
+    __table_args__ = (
+        UniqueConstraint("integration", "command_name", name="uq_cc_command_approved"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    integration: Mapped[str] = mapped_column(String(32), nullable=False)
+    command_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+
+
+class CcCommandTriggerHistory(Base):
+    """Trigger execution history. No credentials or conversation text."""
+
+    __tablename__ = "cc_command_trigger_history"
+    __table_args__ = (
+        Index("idx_cc_command_trigger_history_created", "created_at"),
+        Index("idx_cc_command_trigger_history_trigger", "trigger_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+    trigger_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), nullable=True
+    )
+    trigger_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    target: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    command_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    matching_method: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    result_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    agent_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    device_mac: Mapped[str | None] = mapped_column(String(32), nullable=True)

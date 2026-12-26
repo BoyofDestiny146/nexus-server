@@ -1,0 +1,618 @@
+"""Command Trigger Library. Reuses the Revel connector and allowlists."""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .command_trigger_match import MATCH_AI_INTENT, MATCH_METHODS, select_trigger
+from .models import CcCommandApproved, CcCommandTrigger, CcCommandTriggerHistory
+from .revel_nexus import (
+    ASHLEY_TOOLS,
+    CUSTOM_COMMANDS,
+    dispatch_command,
+    execute_enabled,
+    get_screenshot,
+    get_status,
+    normalize_mac,
+    resolve_player_for_mac,
+)
+from .revel_rest import RevelRestError, send_device_commands
+
+log = logging.getLogger("command_trigger")
+
+INTEGRATION_REVEL = "revel"
+SUPPORTED_INTEGRATIONS = (INTEGRATION_REVEL,)
+# Later adapters (Homey, plugs, lighting, BridgingCare, MCP, reminders) register here.
+INTEGRATION_ADAPTERS = {INTEGRATION_REVEL: "revel"}
+
+_CUSTOM_NAME_RE = re.compile(r"^nexus_[a-z0-9_]{1,48}$")
+_SAFE_RESULT_KEYS = {
+    "action",
+    "apiAccepted",
+    "playerExecuted",
+    "executionEvidence",
+    "reason",
+    "executeEnabled",
+    "deviceId",
+    "httpStatus",
+    "dryRun",
+    "command",
+    "screenshot",
+    "nexusMac",
+}
+
+_LAST_FIRE: dict[tuple[int, str], float] = {}
+_DUPLICATE_WINDOW_SECONDS = 2.0
+
+
+def builtin_commands() -> list[str]:
+    names = list(ASHLEY_TOOLS)
+    for item in CUSTOM_COMMANDS:
+        if item not in names:
+            names.append(item)
+    return names
+
+
+def _json_list(raw: str | None) -> list[str]:
+    try:
+        payload = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(payload, list):
+        return []
+    return [str(item).strip() for item in payload if str(item).strip()]
+
+
+def _json_obj(raw: str | None) -> dict[str, Any]:
+    try:
+        payload = json.loads(raw or "{}")
+    except json.JSONDecodeError as exc:
+        raise ValueError("arguments must be valid JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("arguments must be a JSON object")
+    return payload
+
+
+def parse_arguments(raw: Any) -> dict[str, Any]:
+    if raw is None or raw == "":
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        return _json_obj(raw)
+    raise ValueError("arguments must be a JSON object")
+
+
+def public_trigger(row: CcCommandTrigger) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "description": row.description,
+        "phrases": _json_list(row.phrases_json),
+        "matchingMethod": row.matching_method,
+        "integration": row.integration,
+        "commandName": row.command_name,
+        "arguments": _json_obj(row.arguments_json),
+        "agentId": row.agent_id,
+        "deviceMac": row.device_mac,
+        "targetDisplay": row.target_display,
+        "spokenResponse": row.spoken_response,
+        "priority": row.priority,
+        "cooldownSeconds": row.cooldown_seconds,
+        "enabled": bool(row.enabled),
+        "createdAt": row.created_at.isoformat() if row.created_at else None,
+        "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def _safe_result(result: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(result, dict):
+        return {}
+    out = {key: result[key] for key in _SAFE_RESULT_KEYS if key in result}
+    screenshot = out.get("screenshot")
+    if isinstance(screenshot, dict):
+        out["screenshot"] = {
+            "byteLength": screenshot.get("byteLength"),
+            "contentType": screenshot.get("contentType") or "image/jpeg",
+        }
+    command = out.get("command")
+    if isinstance(command, dict):
+        out["command"] = {"name": command.get("name"), "arg": command.get("arg")}
+    return out
+
+
+async def approved_commands(db: AsyncSession, integration: str = INTEGRATION_REVEL) -> list[str]:
+    names = builtin_commands() if integration == INTEGRATION_REVEL else []
+    rows = (
+        await db.execute(
+            select(CcCommandApproved).where(CcCommandApproved.integration == integration)
+        )
+    ).scalars().all()
+    for row in rows:
+        if row.command_name not in names:
+            names.append(row.command_name)
+    return names
+
+
+async def add_approved_command(db: AsyncSession, integration: str, command_name: str) -> dict[str, Any]:
+    if integration not in SUPPORTED_INTEGRATIONS:
+        raise ValueError("integration is not available yet")
+    name = (command_name or "").strip()
+    if name in builtin_commands():
+        return {"integration": integration, "commandName": name, "builtin": True}
+    if not _CUSTOM_NAME_RE.match(name):
+        raise ValueError("custom command names must look like nexus_example")
+    existing = (
+        await db.execute(
+            select(CcCommandApproved).where(
+                CcCommandApproved.integration == integration,
+                CcCommandApproved.command_name == name,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        db.add(CcCommandApproved(integration=integration, command_name=name))
+        await db.commit()
+    return {"integration": integration, "commandName": name, "builtin": False}
+
+
+def validate_trigger_fields(payload: dict[str, Any], allowed_commands: list[str]) -> dict[str, Any]:
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        raise ValueError("name is required")
+    method = str(payload.get("matchingMethod") or "").strip()
+    if method not in MATCH_METHODS:
+        raise ValueError("matching method must be exact, keyword, or ai_intent")
+    integration = str(payload.get("integration") or "").strip()
+    if integration not in SUPPORTED_INTEGRATIONS:
+        raise ValueError("only the Revel integration is available")
+    command = str(payload.get("commandName") or "").strip()
+    if command not in allowed_commands:
+        raise ValueError("command is not on the approved list")
+    phrases = payload.get("phrases") or []
+    if isinstance(phrases, str):
+        phrases = [part.strip() for part in phrases.split("\n") if part.strip()]
+    if not isinstance(phrases, list) or not [str(p).strip() for p in phrases if str(p).strip()]:
+        raise ValueError("at least one phrase is required")
+    clean_phrases = [str(p).strip()[:200] for p in phrases if str(p).strip()]
+    arguments = parse_arguments(payload.get("arguments"))
+    _reject_unsafe_args(arguments)
+    if command not in {"revel_get_status", "revel_get_screenshot", "status", "screenshot"}:
+        if command in builtin_commands():
+            from .revel_nexus import build_custom_command
+
+            try:
+                build_custom_command(command, arguments)
+            except RevelRestError as exc:
+                raise ValueError(str(exc)) from exc
+    agent_id = str(payload.get("agentId") or "").strip()
+    if not agent_id:
+        raise ValueError("assigned agent is required")
+    device_mac = normalize_mac(payload.get("deviceMac")) if payload.get("deviceMac") else None
+    if payload.get("deviceMac") and not device_mac:
+        raise ValueError("device MAC is invalid")
+    spoken = str(payload.get("spokenResponse") or "").strip() or None
+    if spoken and len(spoken) > 240:
+        raise ValueError("spoken response is too long")
+    return {
+        "name": name[:128],
+        "description": (str(payload.get("description") or "").strip() or None),
+        "phrases": clean_phrases,
+        "matching_method": method,
+        "integration": integration,
+        "command_name": command,
+        "arguments": arguments,
+        "agent_id": agent_id[:32],
+        "device_mac": device_mac,
+        "target_display": (str(payload.get("targetDisplay") or "").strip() or None),
+        "spoken_response": spoken,
+        "priority": int(payload.get("priority") or 0),
+        "cooldown_seconds": max(0, int(payload.get("cooldownSeconds") or 0)),
+        "enabled": 1 if payload.get("enabled", True) else 0,
+    }
+
+
+async def list_triggers(
+    db: AsyncSession,
+    *,
+    query: str | None = None,
+    integration: str | None = None,
+    agent_id: str | None = None,
+    device_mac: str | None = None,
+) -> list[dict[str, Any]]:
+    stmt = select(CcCommandTrigger).order_by(CcCommandTrigger.priority.desc(), CcCommandTrigger.id.desc())
+    rows = (await db.execute(stmt)).scalars().all()
+    out = []
+    needle = (query or "").strip().casefold()
+    mac = normalize_mac(device_mac) if device_mac else None
+    for row in rows:
+        item = public_trigger(row)
+        if integration and item["integration"] != integration:
+            continue
+        if agent_id and item["agentId"] != agent_id:
+            continue
+        if mac and item["deviceMac"] not in {None, mac}:
+            continue
+        if needle:
+            blob = " ".join(
+                [
+                    item["name"],
+                    item.get("description") or "",
+                    " ".join(item["phrases"]),
+                    item["commandName"],
+                ]
+            ).casefold()
+            if needle not in blob:
+                continue
+        out.append(item)
+    return out
+
+
+async def get_trigger(db: AsyncSession, trigger_id: int) -> CcCommandTrigger | None:
+    return (
+        await db.execute(select(CcCommandTrigger).where(CcCommandTrigger.id == trigger_id))
+    ).scalar_one_or_none()
+
+
+async def create_trigger(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
+    allowed = await approved_commands(db, str(payload.get("integration") or INTEGRATION_REVEL))
+    fields = validate_trigger_fields(payload, allowed)
+    row = CcCommandTrigger(
+        name=fields["name"],
+        description=fields["description"],
+        phrases_json=json.dumps(fields["phrases"]),
+        matching_method=fields["matching_method"],
+        integration=fields["integration"],
+        command_name=fields["command_name"],
+        arguments_json=json.dumps(fields["arguments"], separators=(",", ":")),
+        agent_id=fields["agent_id"],
+        device_mac=fields["device_mac"],
+        target_display=fields["target_display"],
+        spoken_response=fields["spoken_response"],
+        priority=fields["priority"],
+        cooldown_seconds=fields["cooldown_seconds"],
+        enabled=fields["enabled"],
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return public_trigger(row)
+
+
+async def update_trigger(db: AsyncSession, trigger_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    row = await get_trigger(db, trigger_id)
+    if row is None:
+        raise KeyError("trigger not found")
+    current = public_trigger(row)
+    merged = {**current, **payload}
+    allowed = await approved_commands(db, str(merged.get("integration") or INTEGRATION_REVEL))
+    fields = validate_trigger_fields(merged, allowed)
+    row.name = fields["name"]
+    row.description = fields["description"]
+    row.phrases_json = json.dumps(fields["phrases"])
+    row.matching_method = fields["matching_method"]
+    row.integration = fields["integration"]
+    row.command_name = fields["command_name"]
+    row.arguments_json = json.dumps(fields["arguments"], separators=(",", ":"))
+    row.agent_id = fields["agent_id"]
+    row.device_mac = fields["device_mac"]
+    row.target_display = fields["target_display"]
+    row.spoken_response = fields["spoken_response"]
+    row.priority = fields["priority"]
+    row.cooldown_seconds = fields["cooldown_seconds"]
+    row.enabled = fields["enabled"]
+    await db.commit()
+    await db.refresh(row)
+    return public_trigger(row)
+
+
+async def delete_trigger(db: AsyncSession, trigger_id: int) -> None:
+    row = await get_trigger(db, trigger_id)
+    if row is None:
+        raise KeyError("trigger not found")
+    await db.delete(row)
+    await db.commit()
+
+
+async def list_history(db: AsyncSession, limit: int = 50) -> list[dict[str, Any]]:
+    rows = (
+        await db.execute(
+            select(CcCommandTriggerHistory)
+            .order_by(CcCommandTriggerHistory.id.desc())
+            .limit(max(1, min(limit, 200)))
+        )
+    ).scalars().all()
+    out = []
+    for row in rows:
+        result = {}
+        if row.result_json:
+            try:
+                parsed = json.loads(row.result_json)
+                if isinstance(parsed, dict):
+                    result = parsed
+            except json.JSONDecodeError:
+                result = {}
+        out.append(
+            {
+                "id": row.id,
+                "createdAt": row.created_at.isoformat() if row.created_at else None,
+                "triggerId": row.trigger_id,
+                "triggerName": row.trigger_name,
+                "source": row.source,
+                "target": row.target,
+                "command": row.command_name,
+                "matchingMethod": row.matching_method,
+                "result": result,
+                "durationMs": row.duration_ms,
+                "agentId": row.agent_id,
+                "deviceMac": row.device_mac,
+            }
+        )
+    return out
+
+
+async def _record_history(
+    db: AsyncSession,
+    *,
+    trigger: dict[str, Any] | None,
+    source: str,
+    target: str | None,
+    command: str | None,
+    method: str | None,
+    result: dict[str, Any],
+    duration_ms: int,
+    agent_id: str | None,
+    device_mac: str | None,
+) -> None:
+    db.add(
+        CcCommandTriggerHistory(
+            trigger_id=trigger.get("id") if trigger else None,
+            trigger_name=trigger.get("name") if trigger else None,
+            source=source,
+            target=target,
+            command_name=command,
+            matching_method=method,
+            result_json=json.dumps(_safe_result(result), separators=(",", ":")),
+            duration_ms=duration_ms,
+            agent_id=agent_id,
+            device_mac=device_mac,
+        )
+    )
+    await db.commit()
+
+
+def _cooldown_hit(trigger: dict[str, Any], device_mac: str | None) -> bool:
+    if not trigger.get("id"):
+        return False
+    seconds = max(int(trigger.get("cooldownSeconds") or 0), _DUPLICATE_WINDOW_SECONDS)
+    key = (int(trigger["id"]), device_mac or "")
+    last = _LAST_FIRE.get(key)
+    if last is None:
+        return False
+    return (time.time() - last) < seconds
+
+
+def _mark_fire(trigger: dict[str, Any], device_mac: str | None) -> None:
+    if trigger.get("id"):
+        _LAST_FIRE[(int(trigger["id"]), device_mac or "")] = time.time()
+
+
+def _reject_unsafe_args(arguments: dict[str, Any]) -> None:
+    blob = json.dumps(arguments).casefold()
+    if "http://" in blob or "https://" in blob or "://" in blob:
+        raise ValueError("external URLs are not allowed")
+    for key in arguments:
+        if str(key).casefold() in {"shell", "code", "script", "url", "graphql", "apikey", "api_key"}:
+            raise ValueError("argument is not allowed")
+
+
+async def execute_revel_command(
+    command_name: str,
+    arguments: dict[str, Any],
+    *,
+    mac: str | None,
+    dry_run: bool,
+    approved: list[str] | None = None,
+) -> dict[str, Any]:
+    if command_name in {"revel_get_status", "status"}:
+        if dry_run:
+            return {
+                "action": "revel_get_status",
+                "apiAccepted": False,
+                "playerExecuted": None,
+                "reason": "dry_run",
+                "dryRun": True,
+            }
+        return await get_status(mac)
+    if command_name in {"revel_get_screenshot", "screenshot"}:
+        if dry_run:
+            return {
+                "action": "revel_get_screenshot",
+                "apiAccepted": False,
+                "playerExecuted": None,
+                "reason": "dry_run",
+                "dryRun": True,
+            }
+        result = await get_screenshot(mac)
+        screenshot = result.get("screenshot")
+        if isinstance(screenshot, dict):
+            screenshot.pop("imageBase64", None)
+        return result
+    allowed = approved or builtin_commands()
+    if command_name not in allowed:
+        raise ValueError("command is not on the approved list")
+    _reject_unsafe_args(arguments)
+    if command_name in builtin_commands():
+        if dry_run:
+            from .revel_nexus import build_custom_command
+
+            preview = build_custom_command(command_name, arguments)
+            return {
+                "action": command_name,
+                "apiAccepted": False,
+                "playerExecuted": False,
+                "executionEvidence": "none",
+                "reason": "dry_run",
+                "dryRun": True,
+                "command": preview,
+            }
+        return await dispatch_command(command_name, arguments, mac=mac)
+
+    preview = {
+        "name": command_name,
+        "arg": json.dumps({"v": 1, **arguments}, separators=(",", ":")),
+    }
+    if dry_run or not execute_enabled():
+        return {
+            "action": command_name,
+            "apiAccepted": False,
+            "playerExecuted": False,
+            "executionEvidence": "none",
+            "reason": "dry_run" if dry_run else "execute_not_enabled",
+            "dryRun": True,
+            "command": preview,
+        }
+    player = resolve_player_for_mac(mac)
+    accepted = await send_device_commands(player, [preview])
+    return {
+        "action": command_name,
+        "apiAccepted": bool(accepted.get("apiAccepted")),
+        "playerExecuted": None,
+        "executionEvidence": "api_204",
+        "reason": "accepted_execution_unconfirmed",
+        "deviceId": player,
+        "command": preview,
+        "httpStatus": accepted.get("httpStatus"),
+    }
+
+
+async def evaluate_utterance(
+    db: AsyncSession,
+    *,
+    utterance: str,
+    agent_id: str,
+    device_mac: str | None,
+    source: str,
+    dry_run: bool = False,
+    execute: bool = True,
+) -> dict[str, Any]:
+    started = time.perf_counter()
+    mac = normalize_mac(device_mac) if device_mac else None
+    triggers = await list_triggers(db, agent_id=agent_id, device_mac=mac)
+    scoped = []
+    for item in triggers:
+        if item["agentId"] != agent_id:
+            continue
+        if item["deviceMac"] and mac and item["deviceMac"] != mac:
+            continue
+        if item["deviceMac"] and not mac:
+            continue
+        scoped.append(item)
+
+    decision = select_trigger(
+        utterance,
+        scoped,
+        allow_ai_intent=dry_run or source == "admin_test",
+    )
+    base = {
+        "matched": bool(decision.get("matched")),
+        "ambiguous": bool(decision.get("ambiguous")),
+        "negated": bool(decision.get("negated")),
+        "reason": decision.get("reason"),
+        "matchingMethod": None,
+        "trigger": None,
+        "target": None,
+        "command": None,
+        "arguments": None,
+        "spokenResponse": None,
+        "handled": False,
+        "executed": False,
+        "apiAccepted": False,
+        "playerExecuted": None,
+        "dryRun": dry_run,
+        "result": None,
+    }
+    trigger = decision.get("trigger")
+    if not trigger:
+        return base
+
+    base.update(
+        {
+            "matchingMethod": trigger.get("matchingMethod"),
+            "trigger": {
+                "id": trigger.get("id"),
+                "name": trigger.get("name"),
+                "matchedPhrase": trigger.get("matchedPhrase"),
+            },
+            "target": trigger.get("targetDisplay") or trigger.get("deviceMac") or trigger.get("agentId"),
+            "command": trigger.get("commandName"),
+            "arguments": trigger.get("arguments") or {},
+            "spokenResponse": trigger.get("spokenResponse"),
+        }
+    )
+
+    if trigger.get("matchingMethod") == MATCH_AI_INTENT:
+        base["reason"] = "deferred_to_function_call"
+        base["handled"] = False
+        return base
+
+    if trigger.get("deviceMac") and mac and trigger.get("deviceMac") != mac:
+        base["reason"] = "device_not_authorized"
+        return base
+
+    if _cooldown_hit(trigger, mac):
+        base["reason"] = "cooldown"
+        base["handled"] = True
+        base["spokenResponse"] = trigger.get("spokenResponse") or "That command was just used."
+        return base
+
+    if not execute:
+        base["reason"] = "matched_not_executed"
+        return base
+
+    try:
+        result = await execute_revel_command(
+            str(trigger.get("commandName")),
+            dict(trigger.get("arguments") or {}),
+            mac=mac or trigger.get("deviceMac"),
+            dry_run=dry_run,
+            approved=await approved_commands(db, str(trigger.get("integration") or INTEGRATION_REVEL)),
+        )
+    except (RevelRestError, ValueError) as exc:
+        result = {
+            "action": trigger.get("commandName"),
+            "apiAccepted": False,
+            "playerExecuted": False,
+            "reason": str(exc),
+            "dryRun": dry_run,
+        }
+
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    safe = _safe_result(result)
+    base["result"] = safe
+    base["apiAccepted"] = bool(safe.get("apiAccepted"))
+    base["playerExecuted"] = safe.get("playerExecuted")
+    base["executed"] = bool(safe.get("apiAccepted")) and not dry_run
+    base["handled"] = True
+    base["reason"] = str(safe.get("reason") or "ok")
+    if not dry_run:
+        _mark_fire(trigger, mac)
+    await _record_history(
+        db,
+        trigger=trigger,
+        source=source,
+        target=base["target"],
+        command=base["command"],
+        method=base["matchingMethod"],
+        result=safe,
+        duration_ms=duration_ms,
+        agent_id=agent_id,
+        device_mac=mac,
+    )
+    return base

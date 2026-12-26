@@ -6,7 +6,7 @@ import Link from "next/link";
 import Image from "next/image";
 import {
   Users, Cpu, Shield, Settings, LogOut, HeartPulse, BookOpen, Sparkles, Bot,
-  Building2, Plus, ChevronDown,
+  Building2, Plus, ChevronDown, Zap,
 } from "lucide-react";
 import { clearSession } from "@/lib/api";
 import { useAuthedUser } from "./RequireAuth";
@@ -80,6 +80,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const onUnassigned = isUnassignedClientsView(pathname, orgFilter);
   const onAdminUsers = pathname === "/admins" || pathname.startsWith("/administration/users");
   const onAdminOrgs = pathname === "/organizations" || pathname.startsWith("/administration/organizations");
+  const onCommandTriggers = pathname === "/command-triggers" || pathname.startsWith("/command-triggers/");
 
   useEffect(() => {
     if (onClients) setClientsOpen(true);
@@ -187,6 +188,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </li>
                 <li>
                   <NavLink href="/organizations" label="Organizations" icon={Building2} nested active={onAdminOrgs} />
+                </li>
+                <li>
+                  <NavLink href="/command-triggers" label="Command Triggers" icon={Zap} nested active={onCommandTriggers} />
                 </li>
               </ul>
             </div>

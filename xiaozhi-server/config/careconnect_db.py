@@ -86,6 +86,10 @@ NOTIFY_URL = os.environ.get(
 REVEL_COMMAND_URL = os.environ.get(
     "CC_REVEL_COMMAND_URL", "http://127.0.0.1:8080/api/internal/revel/command"
 )
+COMMAND_TRIGGER_URL = os.environ.get(
+    "CC_COMMAND_TRIGGER_URL",
+    "http://127.0.0.1:8080/api/internal/command-triggers/evaluate",
+)
 KNOWLEDGE_SEARCH_URL = os.environ.get(
     "CC_KNOWLEDGE_SEARCH_URL",
     "http://127.0.0.1:8080/api/internal/device/{mac}/knowledge-search",
@@ -582,6 +586,39 @@ def notify_chat_turn(
         )
     except Exception as e:
         log.debug("careconnect_db.notify_chat_turn failed (non-fatal): %s", e)
+
+
+def post_command_trigger(
+    agent_id: str,
+    utterance: str,
+    device_mac: str | None,
+) -> dict | None:
+    """Evaluate deterministic command triggers. No secrets."""
+    token = _token()
+    if not token or not agent_id or not utterance:
+        return None
+    try:
+        resp = httpx.post(
+            COMMAND_TRIGGER_URL,
+            json={
+                "agentId": agent_id,
+                "utterance": (utterance or "")[:1024],
+                "deviceMac": device_mac,
+            },
+            headers={"X-Internal-Token": token},
+            timeout=12.0,
+        )
+        if resp.status_code >= 400:
+            log.warning("command trigger http=%s", resp.status_code)
+            return None
+        data = resp.json()
+        if isinstance(data, dict) and isinstance(data.get("data"), dict):
+            data = data["data"]
+        if isinstance(data, dict):
+            return data
+    except Exception as e:
+        log.debug("careconnect_db.post_command_trigger failed (non-fatal): %s", e)
+    return None
 
 
 def post_revel_command(

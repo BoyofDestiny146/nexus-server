@@ -128,6 +128,46 @@ async def startToChat(conn, text):
         chat_text = remainder
     # Empty remainder ("Bob" / "Bob!") keeps the original conversation path.
 
+    # Deterministic command triggers run after ASR and before the LLM.
+    # AI-intent triggers stay on the existing function-call path.
+    trigger = None
+    try:
+        from config.careconnect_db import lookup_agent_id, post_command_trigger
+
+        agent_id = getattr(conn, "cc_agent_id", None) or lookup_agent_id(conn.device_id or "")
+        trigger = post_command_trigger(
+            agent_id or "",
+            chat_text,
+            getattr(conn, "device_id", None),
+        )
+    except Exception as exc:
+        conn.logger.bind(tag=TAG).debug(f"command trigger lookup failed: {exc}")
+        trigger = None
+    if trigger and trigger.get("handled"):
+        conn.cc_last_revel_action = {
+            "tag": (trigger.get("trigger") or {}).get("name"),
+            "source": "command_trigger",
+            "executed": bool(trigger.get("executed")),
+            "reason": trigger.get("reason"),
+            "intent": trigger.get("command"),
+        }
+        conn.logger.bind(tag=TAG).info(
+            "command trigger handled method=%s command=%s apiAccepted=%s playerExecuted=%s",
+            trigger.get("matchingMethod"),
+            trigger.get("command"),
+            trigger.get("apiAccepted"),
+            trigger.get("playerExecuted"),
+        )
+        await send_stt_message(conn, chat_text)
+        speak = getattr(conn, "_cc_speak_now", None)
+        spoken = trigger.get("spokenResponse") or "Okay."
+        if callable(speak):
+            try:
+                speak(spoken)
+            except Exception:
+                pass
+        return
+
     # 首先进行意图分析，使用实际文本内容
     intent_handled = await handle_user_intent(conn, chat_text)
 
