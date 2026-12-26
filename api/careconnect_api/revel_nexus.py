@@ -30,6 +30,9 @@ CUSTOM_COMMANDS = (
     "nexus_show_image",
     "nexus_play_video",
     "nexus_home",
+    "nexus_show_default_content",
+    "nexus_show_ashely_video",
+    "nexus_show_ashely_images",
 )
 
 ASHLEY_TOOLS = (
@@ -39,7 +42,19 @@ ASHLEY_TOOLS = (
     "revel_play_video",
     "revel_restore_default",
     "revel_get_screenshot",
+    "revel_show_default_content",
+    "revel_show_ashely_video",
+    "revel_show_ashely_images",
 )
+
+ZONE_COMMANDS = {
+    "revel_show_default_content": "nexus_show_default_content",
+    "revel_show_ashely_video": "nexus_show_ashely_video",
+    "revel_show_ashely_images": "nexus_show_ashely_images",
+    "nexus_show_default_content": "nexus_show_default_content",
+    "nexus_show_ashely_video": "nexus_show_ashely_video",
+    "nexus_show_ashely_images": "nexus_show_ashely_images",
+}
 
 _MAC_RE = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 _MEDIA_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -202,10 +217,11 @@ def build_custom_command(tool_or_command: str, arguments: dict[str, Any] | None)
         "nexus_show_image": "nexus_show_image",
         "nexus_play_video": "nexus_play_video",
         "nexus_home": "nexus_home",
+        **ZONE_COMMANDS,
     }.get(tool_or_command)
     if not name:
         raise RevelRestError("command is not allowlisted")
-    if name == "nexus_home":
+    if name == "nexus_home" or name in ZONE_COMMANDS.values():
         return {"name": name, "arg": json.dumps({"v": 1}, separators=(",", ":"))}
     if name == "nexus_show_message":
         text = str(args.get("text") or args.get("message") or "").strip()

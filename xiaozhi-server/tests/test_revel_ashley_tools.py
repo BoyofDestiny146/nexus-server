@@ -15,6 +15,9 @@ def test_ashley_tools_are_registered_and_allowlisted():
         "revel_show_image",
         "revel_play_video",
         "revel_restore_default",
+        "revel_show_default_content",
+        "revel_show_ashely_video",
+        "revel_show_ashely_images",
         "revel_get_screenshot",
     ):
         assert name in PLUGIN

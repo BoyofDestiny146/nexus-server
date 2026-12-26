@@ -155,6 +155,7 @@ services:
       REVEL_CONTROL_TABLE_ID: "${REVEL_CONTROL_TABLE_ID:-}"
       REVEL_DEFAULT_DEVICE_ID: "${REVEL_DEFAULT_DEVICE_ID:-}"
       REVEL_EXECUTE_ENABLED: "${REVEL_EXECUTE_ENABLED:-false}"
+      REVEL_AUTHORIZED_PLAYER_ID: "${REVEL_AUTHORIZED_PLAYER_ID:-}"
       # Bridging Care companion ingest. Execute stays false until George
       # approves a live POST. Do not copy this file over production compose;
       # add these keys to /mnt/xiaozhi/nexus-deploy after reviewing it.

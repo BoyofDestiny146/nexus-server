@@ -245,6 +245,9 @@ Intent:
       - revel_show_image
       - revel_play_video
       - revel_restore_default
+      - revel_show_default_content
+      - revel_show_ashely_video
+      - revel_show_ashely_images
       - revel_get_screenshot
       #- hass_get_state
       #- hass_set_state

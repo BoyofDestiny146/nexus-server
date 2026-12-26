@@ -57,6 +57,24 @@ _TOOLS = (
         [],
     ),
     (
+        "revel_show_default_content",
+        "Show the default content zone on the associated Revel display.",
+        {},
+        [],
+    ),
+    (
+        "revel_show_ashely_video",
+        "Show the Ashley video zone on the associated Revel display.",
+        {},
+        [],
+    ),
+    (
+        "revel_show_ashely_images",
+        "Show the Ashley images zone on the associated Revel display.",
+        {},
+        [],
+    ),
+    (
         "revel_get_screenshot",
         "Capture a screenshot of the associated Revel display to check whether a command ran.",
         {},

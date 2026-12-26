@@ -48,6 +48,18 @@ def test_custom_command_payloads(revel_env):
     assert home["name"] == "nexus_home"
     assert json.loads(home["arg"]) == {"v": 1}
 
+    default_zone = build_custom_command("revel_show_default_content", {})
+    assert default_zone["name"] == "nexus_show_default_content"
+    assert json.loads(default_zone["arg"]) == {"v": 1}
+
+    video_zone = build_custom_command("revel_show_ashely_video", {})
+    assert video_zone["name"] == "nexus_show_ashely_video"
+    assert json.loads(video_zone["arg"]) == {"v": 1}
+
+    image_zone = build_custom_command("nexus_show_ashely_images", {})
+    assert image_zone["name"] == "nexus_show_ashely_images"
+    assert json.loads(image_zone["arg"]) == {"v": 1}
+
 
 def test_rejects_urls_unapproved_media_and_phi(revel_env):
     with pytest.raises(RevelRestError):
