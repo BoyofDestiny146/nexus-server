@@ -240,6 +240,12 @@ Intent:
       # play_music是服务器自带的音乐播放，hass_play_music是通过home assistant控制的独立外部程序音乐播放
       # 如果用了hass_play_music，就不要开启play_music，两者只留一个
       - play_music
+      - revel_get_status
+      - revel_show_message
+      - revel_show_image
+      - revel_play_video
+      - revel_restore_default
+      - revel_get_screenshot
       #- hass_get_state
       #- hass_set_state
       #- hass_play_music

@@ -124,6 +124,7 @@ from .routers import knowledge as knowledge_router  # noqa: E402
 from .routers import personalities as personalities_router  # noqa: E402
 from .routers import organizations as organizations_router  # noqa: E402
 from .routers import ollama_models as ollama_models_router  # noqa: E402
+from .routers import revel_admin as revel_admin_router  # noqa: E402
 
 app.include_router(user_router.router, prefix="/api")
 # Registered before /agent/{agent_id} so /agent/virtual is not treated as a client id.
@@ -151,6 +152,7 @@ app.include_router(knowledge_router.router, prefix="/api")
 app.include_router(personalities_router.router, prefix="/api")
 app.include_router(organizations_router.router, prefix="/api")
 app.include_router(ollama_models_router.router, prefix="/api")
+app.include_router(revel_admin_router.router, prefix="/api")
 
 
 @app.get("/readyz")
