@@ -3,9 +3,11 @@
 ``ai_agent.id`` is the Nexus *client* (assessment owner). Bill Bob's live
 id is ``795e977e58784702a3b7e309889fbc61``. Assessments stay on that row.
 
-Betty is the Bridging Care *companion* (``Nx-C97S1X9PS``), never an
-``ai_agent`` and never an assessment owner. Organization id and CareConnect
-public client id are never accepted as Bridging Care account or client UUIDs.
+Betty is the Bridging Care *companion*, never an ``ai_agent`` and never an
+assessment owner. A companion id may be an ``Nx-`` registration id or the
+device MAC Bridging Care stored as ``registeredDeviceId``. Organization id
+and CareConnect public client id are never accepted as Bridging Care
+account or client UUIDs.
 """
 from __future__ import annotations
 
@@ -21,7 +23,9 @@ from .envelope import APIException
 from .models import AiAgent, CcBridgingcareCompanionMap
 
 NEXUS_AGENT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
-COMPANION_ID_RE = re.compile(r"^Nx-[A-Za-z0-9]+$")
+COMPANION_ID_RE = re.compile(
+    r"^(?:Nx-[A-Za-z0-9]+|(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})$"
+)
 
 # Live Orin Nexus client (assessment owner). Not inserted by this module.
 BILL_BOB_DISPLAY_NAME = "Bill Bob"

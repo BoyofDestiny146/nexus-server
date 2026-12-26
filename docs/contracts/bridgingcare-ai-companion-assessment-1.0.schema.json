@@ -30,8 +30,8 @@
     },
     "companionId": {
       "type": "string",
-      "pattern": "^Nx-[A-Za-z0-9]+$",
-      "description": "Bridging Care companion registration identifier (Betty: Nx-C97S1X9PS)."
+      "pattern": "^(?:Nx-[A-Za-z0-9]+|(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})$",
+      "description": "Bridging Care companion registration identifier. Nx- ids and the bound device MAC are both accepted."
     },
     "accountId": {
       "type": "string",

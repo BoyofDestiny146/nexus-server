@@ -144,6 +144,44 @@ async def test_escalation_posts_record_only_json_when_event_execute_is_on(
 
 
 @pytest.mark.asyncio
+async def test_escalation_accepts_bound_mac_companion_id(
+    db_session: AsyncSession, monkeypatch
+):
+    db_session.add(AiAgent(id=BILL_BOB_AGENT_ID, agent_name="Henry Morgan", organization_id="org-a"))
+    db_session.add(
+        CcBridgingcareCompanionMap(
+            agent_id=BILL_BOB_AGENT_ID,
+            companion_id=MAC,
+            account_id=BETTY_ACCOUNT_ID,
+            client_id=BETTY_CLIENT_ID,
+            expected_agent_name="Henry Morgan",
+            verified_at=datetime.now(),
+        )
+    )
+    await db_session.commit()
+    monkeypatch.setenv("BRIDGINGCARE_EVENT_EXECUTE_ENABLED", "true")
+    captured: dict = {}
+
+    async def fake_post(kind, payload):
+        captured["kind"] = kind
+        captured["payload"] = payload
+        return 201, {"recorded": True, "incidentId": "inc-mac", "notificationsSent": False, "callsPlaced": False, "smsPlaced": False}, None
+
+    monkeypatch.setattr("careconnect_api.bridgingcare_events._post_event", fake_post)
+    result = await send_escalation_event(
+        db_session,
+        agent_id=BILL_BOB_AGENT_ID,
+        message_id=14,
+        phrase="Chest pain",
+        utterance="Chest pain",
+    )
+    assert result["posted"] is True
+    assert captured["payload"]["companionId"] == MAC
+    assert captured["payload"]["callTree"]["placeCalls"] is False
+    assert captured["payload"]["callTree"]["placeSms"] is False
+
+
+@pytest.mark.asyncio
 async def test_trigger_report_is_spoken_when_portal_returns_a_message(
     client, admin_token, db_session: AsyncSession, monkeypatch
 ):

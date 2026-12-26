@@ -283,6 +283,13 @@ def test_betty_registration_is_not_a_nexus_agent_id():
     assert is_nexus_agent_id(BILL_BOB_AGENT_ID) is True
     assert is_nexus_agent_id(BETTY_COMPANION_ID) is False
     assert BETTY_COMPANION_ID.startswith("Nx-")
+    from careconnect_api.bridgingcare_mapping import is_companion_registration_id
+
+    assert is_companion_registration_id(BETTY_COMPANION_ID) is True
+    assert is_companion_registration_id("80:45:6B:4D:5D:74") is True
+    assert is_companion_registration_id("80:45:6b:4d:5d:74") is True
+    assert is_companion_registration_id("not-a-companion") is False
+    assert is_companion_registration_id(BILL_BOB_AGENT_ID) is False
     assert BILL_BOB_AGENT_ID != BETTY_COMPANION_ID
     assert BILL_BOB_ORGANIZATION_ID != BETTY_ACCOUNT_ID
     assert BILL_BOB_DISPLAY_NAME != BETTY_COMPANION_DISPLAY_NAME

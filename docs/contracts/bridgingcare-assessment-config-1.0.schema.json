@@ -15,7 +15,7 @@
     "bridgingCare"
   ],
   "properties": {
-    "companionId": { "type": "string", "pattern": "^Nx-[A-Za-z0-9]+$" },
+    "companionId": { "type": "string", "pattern": "^(?:Nx-[A-Za-z0-9]+|(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})$" },
     "source": { "const": "nexus" },
     "assessmentProfile": {
       "type": "object",

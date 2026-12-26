@@ -24,7 +24,7 @@
     "eventId": { "type": "string", "minLength": 1, "maxLength": 160 },
     "source": { "const": "nexus" },
     "kind": { "const": "command_trigger" },
-    "companionId": { "type": "string", "pattern": "^Nx-[A-Za-z0-9]+$" },
+    "companionId": { "type": "string", "pattern": "^(?:Nx-[A-Za-z0-9]+|(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})$" },
     "accountId": { "type": "string", "format": "uuid" },
     "clientId": { "type": "string", "format": "uuid" },
     "generatedAt": { "type": "string" },

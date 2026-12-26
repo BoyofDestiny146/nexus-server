@@ -36,7 +36,9 @@ _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _UUID = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
-_COMPANION = re.compile(r"^Nx-[A-Za-z0-9]+$")
+_COMPANION = re.compile(
+    r"^(?:Nx-[A-Za-z0-9]+|(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})$"
+)
 
 
 def _as_utc_z(dt: datetime, tz: ZoneInfo) -> str:
