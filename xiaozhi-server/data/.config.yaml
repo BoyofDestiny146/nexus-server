@@ -204,6 +204,8 @@ selected_module:
   # would break normal conversation. Vision works via the DEVICE-INITIATED path
   # (the watcher camera posts to /mcp/vision/explain, served by the local VLM) —
   # no LLM tool-calling needed. Revisit if a tool-reliable LLM is used.
+  # Revel tools are enabled per connection for the agent bound to the
+  # authorized Nexus MAC only. Other agents stay on nointent.
   Intent: nointent
 
 # 意图识别，是用于理解用户意图的模块，例如：播放音乐

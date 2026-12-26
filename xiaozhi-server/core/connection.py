@@ -452,6 +452,26 @@ class ConnectionHandler:
                     self.logger.bind(tag=TAG).warning(
                         f"careconnect persona lookup failed (non-fatal): {type(e).__name__}"
                     )
+                # careconnect: offer Revel tools only to the agent bound to the
+                # authorized Nexus MAC. Other agents stay on global nointent.
+                try:
+                    from config.revel_agent_tools import apply_revel_tools_for_agent
+                    from core.utils import intent as intent_utils
+
+                    if apply_revel_tools_for_agent(self.config, self.cc_agent_id):
+                        user_prompt = self.config.get("prompt") or user_prompt
+                        self.intent = intent_utils.create_instance(
+                            "function_call",
+                            self.config["Intent"]["function_call"],
+                        )
+                        self.logger.bind(tag=TAG).info(
+                            "careconnect Revel tools enabled for agent "
+                            f"{str(self.cc_agent_id)[:12]} device={self.device_id}"
+                        )
+                except Exception as e:
+                    self.logger.bind(tag=TAG).warning(
+                        f"careconnect Revel tool enable failed (non-fatal): {type(e).__name__}"
+                    )
                 # 使用快速提示词进行初始化
                 prompt = self.prompt_manager.get_quick_prompt(user_prompt)
                 self.change_system_prompt(prompt)
