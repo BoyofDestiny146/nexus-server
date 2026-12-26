@@ -135,42 +135,36 @@ async def test_zone_name_builds_command_and_json(client: AsyncClient, admin_toke
         headers=_auth(admin_token),
     )
     library_id = created.json()["data"]["id"]
-    cases = (
-        ("Ashely_Video", "nexus_show_ashely_video"),
-        ("Ashely_Images", "nexus_show_ashely_images"),
-        ("Default_Content", "nexus_show_default_content"),
+    added = await client.post(
+        f"/api/trigger-libraries/{library_id}/triggers",
+        json={
+            "name": "Weather",
+            "description": "Show the weather zone",
+            "phrases": ["weather", "show weather"],
+            "matchingMethod": "keyword",
+            "zoneName": "Weather Board",
+        },
+        headers=_auth(admin_token),
     )
-    for zone, command in cases:
-        added = await client.post(
-            f"/api/trigger-libraries/{library_id}/triggers",
-            json={
-                "name": zone,
-                "description": f"Show {zone}",
-                "phrases": [zone, f"show {zone}"],
-                "matchingMethod": "keyword",
-                "zoneName": zone,
-            },
-            headers=_auth(admin_token),
-        )
-        assert added.json()["code"] == 0, added.json()
-        item = added.json()["data"]
-        assert item["zoneName"] == zone
-        assert item["commandName"] == command
-        assert item["arguments"] == {"v": 1}
-        assert item["description"] == f"Show {zone}"
+    assert added.json()["code"] == 0, added.json()
+    item = added.json()["data"]
+    assert item["zoneName"] == "Weather Board"
+    assert item["commandName"] == "nexus_show_zone"
+    assert item["arguments"] == {"v": 1, "zone": "Weather Board"}
+    assert item["description"] == "Show the weather zone"
     rejected = await client.post(
         f"/api/trigger-libraries/{library_id}/triggers",
         json={
             "name": "Unknown",
             "phrases": ["unknown"],
             "matchingMethod": "keyword",
-            "zoneName": "Trivia",
+            "zoneName": "",
         },
         headers=_auth(admin_token),
     )
     assert rejected.json()["code"] != 0
     meta = await client.get("/api/trigger-libraries/meta", headers=_auth(admin_token))
-    assert meta.json()["data"]["zones"] == ["Ashely_Video", "Ashely_Images", "Default_Content"]
+    assert "zones" not in meta.json()["data"]
 
 
 @pytest.mark.asyncio

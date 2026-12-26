@@ -7,7 +7,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { apiDelete, apiGet, apiPost, apiPut, ApiError } from "@/lib/api";
 import { parseTriggerLibraryId } from "@/lib/triggerLibraryPath";
 import { defaultTriggerArguments, formatTriggerArguments } from "@/lib/triggerCommandArgs";
-import { ZONE_NAMES, commandForZone, parseKeywords, zoneForCommand } from "@/lib/triggerZones";
+import { parseKeywords, zoneFromArguments } from "@/lib/triggerZones";
 import { AppShell, PageHeader } from "@/components/AppShell";
 import { RequireAuth } from "@/components/RequireAuth";
 import { Modal } from "@/components/Modal";
@@ -59,7 +59,6 @@ interface LibraryDetail {
 interface Meta {
   commands: string[];
   matchingMethods: string[];
-  zones?: string[];
 }
 
 const MESSAGE_COMMANDS = new Set(["revel_show_message", "nexus_show_message"]);
@@ -70,9 +69,9 @@ const EMPTY = {
   description: "",
   phrases: "",
   matchingMethod: "keyword",
-  zoneName: "Ashely_Video",
-  commandName: "nexus_show_ashely_video",
-  arguments: formatTriggerArguments("nexus_show_ashely_video"),
+  zoneName: "",
+  commandName: "nexus_show_zone",
+  arguments: '{\n  "v": 1,\n  "zone": ""\n}',
   spokenResponse: "",
   messageText: "",
   mediaId: "",
@@ -140,27 +139,12 @@ function LibraryView() {
   useEffect(() => { void reload(); }, [reload]);
 
   function openCreate() {
-    const zoneName = (meta?.zones && meta.zones[0]) || EMPTY.zoneName;
-    const commandName = commandForZone(zoneName) || EMPTY.commandName;
     setEditing(null);
     setForm({
       ...EMPTY,
       matchingMethod: "keyword",
-      zoneName,
-      commandName,
-      arguments: formatTriggerArguments(commandName),
     });
     setEditorOpen(true);
-  }
-
-  function changeZone(zoneName: string) {
-    const commandName = commandForZone(zoneName) || form.commandName;
-    setForm({
-      ...form,
-      zoneName,
-      commandName,
-      arguments: formatTriggerArguments(commandName),
-    });
   }
 
   function changeCommand(commandName: string) {
@@ -168,7 +152,6 @@ function LibraryView() {
     setForm({
       ...form,
       commandName,
-      zoneName: zoneForCommand(commandName) || form.zoneName,
       arguments: formatTriggerArguments(commandName),
       messageText: typeof defaults.text === "string" ? defaults.text : form.messageText,
       mediaId: typeof defaults.mediaId === "string" ? defaults.mediaId : form.mediaId,
@@ -185,7 +168,7 @@ function LibraryView() {
       description: item.description || "",
       phrases: item.phrases.join("\n"),
       matchingMethod: item.matchingMethod,
-      zoneName: item.zoneName || zoneForCommand(item.commandName) || "",
+      zoneName: item.zoneName || zoneFromArguments(item.arguments) || "",
       commandName: item.commandName,
       arguments: JSON.stringify(item.arguments || {}, null, 2),
       spokenResponse: item.spokenResponse || "",
@@ -252,7 +235,7 @@ function LibraryView() {
         if (MESSAGE_COMMANDS.has(form.commandName)) parsed = { ...parsed, v: parsed.v ?? 1, text: form.messageText };
         if (MEDIA_COMMANDS.has(form.commandName)) parsed = { ...parsed, v: parsed.v ?? 1, mediaId: form.mediaId };
       } else {
-        parsed = { v: 1 };
+        parsed = { v: 1, zone: form.zoneName.trim() };
       }
     }
     const body = careLibrary
@@ -273,8 +256,8 @@ function LibraryView() {
           phrases: keywords,
           matchingMethod: form.matchingMethod || "keyword",
           integration: "revel",
-          zoneName: form.showAdvanced ? undefined : form.zoneName,
-          commandName: form.showAdvanced ? form.commandName : commandForZone(form.zoneName),
+          zoneName: form.showAdvanced ? undefined : form.zoneName.trim(),
+          commandName: form.showAdvanced ? form.commandName : "nexus_show_zone",
           arguments: parsed,
           messageText: form.messageText,
           mediaId: form.mediaId,
@@ -427,9 +410,8 @@ function LibraryView() {
             </>
           ) : (
             <>
-              <select className="input" value={form.zoneName} onChange={(e) => changeZone(e.target.value)} aria-label="Zone name">
-                {(meta?.zones || ZONE_NAMES).map((item) => <option key={item} value={item}>{item}</option>)}
-              </select>
+              <label className="block text-[12px] text-slate-muted" htmlFor="zone-name">Zone name</label>
+              <input id="zone-name" className="input" placeholder="Zone name" value={form.zoneName} onChange={(e) => setForm({ ...form, zoneName: e.target.value })} aria-label="Zone name" />
               <button type="button" className="btn-ghost text-[12px]" onClick={() => setForm({ ...form, showAdvanced: !form.showAdvanced })}>
                 {form.showAdvanced ? "Hide advanced JSON" : "Advanced JSON"}
               </button>

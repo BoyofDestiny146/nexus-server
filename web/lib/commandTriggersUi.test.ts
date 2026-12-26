@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseTriggerLibraryId, triggerLibraryHref } from "./triggerLibraryPath.ts";
 import { defaultTriggerArguments, formatTriggerArguments } from "./triggerCommandArgs.ts";
-import { commandForZone, parseKeywords, zoneForCommand } from "./triggerZones.ts";
+import { parseKeywords, zoneFromArguments } from "./triggerZones.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -55,18 +55,18 @@ test("Device Interaction form asks for keywords, description, and zone name", ()
   assert.match(client, /aria-label=\{careLibrary \? "Phrases" : "Keywords"\}/);
   assert.match(client, /aria-label="Description"/);
   assert.match(client, /aria-label="Zone name"/);
-  assert.match(client, /Ashely_Video|ZONE_NAMES/);
+  assert.match(client, /placeholder="Zone name"/);
+  assert.match(client, />Zone name</);
+  assert.doesNotMatch(client, /Ashely_Video|Ashely_Images|Default_Content|ZONE_NAMES/);
+  assert.doesNotMatch(client, /<select[^>]*aria-label="Zone name"/);
   assert.match(client, /Advanced JSON/);
   assert.match(client, /aria-label="Arguments JSON"/);
-  assert.match(client, /zoneName: form.showAdvanced \? undefined : form.zoneName/);
+  assert.match(client, /zoneName: form.showAdvanced \? undefined : form.zoneName.trim\(\)/);
   assert.doesNotMatch(client, /placeholder="One phrase per line" value=\{form.phrases\}/);
-  assert.equal(commandForZone("Ashely_Video"), "nexus_show_ashely_video");
-  assert.equal(commandForZone("Ashely_Images"), "nexus_show_ashely_images");
-  assert.equal(commandForZone("Default_Content"), "nexus_show_default_content");
-  assert.equal(zoneForCommand("revel_show_ashely_video"), "Ashely_Video");
+  assert.equal(zoneFromArguments({ v: 1, zone: "Weather Board" }), "Weather Board");
   assert.deepEqual(parseKeywords("video\nshow video, display video"), ["video", "show video", "display video"]);
-  assert.deepEqual(defaultTriggerArguments("nexus_show_ashely_video"), { v: 1 });
-  assert.equal(formatTriggerArguments("nexus_show_ashely_video"), '{\n  "v": 1\n}');
+  assert.deepEqual(defaultTriggerArguments("nexus_show_zone"), { v: 1 });
+  assert.equal(formatTriggerArguments("nexus_show_zone"), '{\n  "v": 1\n}');
 });
 
 test("Virtual and solid agent pages include a Triggers section", () => {

@@ -38,7 +38,7 @@ from .models import (
     CcVirtualAgentBinding,
 )
 from .revel_nexus import normalize_mac
-from .trigger_zones import apply_zone_name, zone_for_command
+from .trigger_zones import apply_zone_name, zone_from_arguments
 
 SOURCE_ASSIGNED = "assigned"
 SOURCE_COPIED = "copied"
@@ -62,7 +62,7 @@ def _public_item(row: CcTriggerLibraryItem) -> dict[str, Any]:
         "cooldownSeconds": row.cooldown_seconds,
         "enabled": bool(row.enabled),
         "actionsJson": row.actions_json,
-        "zoneName": zone_for_command(row.command_name),
+        "zoneName": zone_from_arguments(_json_obj(row.arguments_json)),
     }
     item["actions"] = load_actions(row.actions_json, item)
     return item
@@ -87,7 +87,7 @@ def _public_agent_trigger(row: CcAgentTrigger) -> dict[str, Any]:
         "cooldownSeconds": row.cooldown_seconds,
         "enabled": bool(row.enabled),
         "actionsJson": row.actions_json,
-        "zoneName": zone_for_command(row.command_name),
+        "zoneName": zone_from_arguments(_json_obj(row.arguments_json)),
     }
     item["actions"] = load_actions(row.actions_json, item)
     return item
