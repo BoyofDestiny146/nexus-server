@@ -11,7 +11,7 @@ under /api/v1/watcher/* (W1-A/XiaoZhi path only).
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -23,7 +23,7 @@ from ..auth import CurrentUser, get_current_user, require_root
 from ..db import get_db
 from ..envelope import APIException
 from ..device_personality import assign_device_personality, assignment_view
-from ..models import AiAgent, AiAgentChatHistory, AiDevice
+from ..models import AiAgent, AiDevice
 from ..rbac import assert_can_access_agent
 from ..watcher_device import get_watcher_device
 
@@ -33,33 +33,36 @@ router = APIRouter(tags=["device"])
 
 # ---------- helpers ----------
 
-# Correlated scalar subquery: the device's most recent chat turn.
-# xiaozhi-server writes last_connected_at on WebSocket connect and OTA check-in.
-# Chat history can be later than the connect timestamp during a long session.
-# Join on agent_id, NOT mac (chat rows store the MAC lower-case with colons,
-# ai_device upper-case without).
-_LAST_CHAT_AT = (
-    select(func.max(AiAgentChatHistory.created_at))
-    .where(AiAgentChatHistory.agent_id == AiDevice.agent_id)
-    .correlate(AiDevice)
-    .scalar_subquery()
-)
+def _last_connected_iso(value: datetime | str | None) -> str | None:
+    """Serialize this MAC's last_connected_at as UTC with an explicit zone.
+
+    XiaoZhi and the watcher heartbeat path store naive UTC. Emitting that
+    value without ``Z`` makes the dashboard treat 13:22 UTC as 13:22 local,
+    which shows a recent check-in as hours in the future.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        value = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    else:
+        value = value.astimezone(timezone.utc)
+    return value.isoformat().replace("+00:00", "Z")
 
 
 def _device_row(
     dev: AiDevice,
     *,
     agent_name: str | None = None,
-    last_chat_at: Any = None,
 ) -> dict[str, Any]:
     """Map an AiDevice ORM row to the camelCase shape the Vue dashboard
-    expects (see dashboard/src/api/types.ts:DeviceRow). lastConnectedAt is the
-    most recent of the stored column and the device's last conversation."""
-    if isinstance(last_chat_at, str):  # SQLite returns aggregate datetimes as strings
-        last_chat_at = datetime.fromisoformat(last_chat_at)
-    effective = dev.last_connected_at
-    if last_chat_at is not None and (effective is None or last_chat_at > effective):
-        effective = last_chat_at
+    expects (see dashboard/src/api/types.ts:DeviceRow). lastConnectedAt is
+    this MAC's own last_connected_at, not another device's chat on the same
+    client."""
     row: dict[str, Any] = {
         "id": dev.id,
         "macAddress": dev.mac_address,
@@ -69,7 +72,7 @@ def _device_row(
         "board": dev.board,
         "deviceType": dev.device_type,
         "firmwareType": dev.firmware_type,
-        "lastConnectedAt": effective,
+        "lastConnectedAt": _last_connected_iso(dev.last_connected_at),
         "appVersion": dev.app_version,
         "autoUpdate": dev.auto_update,
     }
@@ -93,16 +96,16 @@ async def list_devices_for_agent(
     # MariaDB doesn't support `NULLS LAST` syntax — emulate with `IS NULL` first.
     rows = (
         await db.execute(
-            select(AiDevice, _LAST_CHAT_AT)
+            select(AiDevice)
             .where(AiDevice.agent_id == agent_id)
             .order_by(
                 AiDevice.last_connected_at.is_(None),
                 AiDevice.last_connected_at.desc(),
             )
         )
-    ).all()
+    ).scalars().all()
 
-    return [_device_row(d, last_chat_at=chat_at) for (d, chat_at) in rows]
+    return [_device_row(d) for d in rows]
 
 
 # ---------- 1b. GET /device/by-client-id/{client_device_id} — resolve by external id ----------
@@ -213,7 +216,7 @@ async def list_unbound_devices(
     """
     rows = (
         await db.execute(
-            select(AiDevice, _LAST_CHAT_AT)
+            select(AiDevice)
             .where(AiDevice.agent_id.is_(None))
             .order_by(
                 AiDevice.last_connected_at.is_(None),
@@ -221,8 +224,8 @@ async def list_unbound_devices(
             )
             .limit(200)
         )
-    ).all()
-    return [_device_row(d, last_chat_at=chat_at) for (d, chat_at) in rows]
+    ).scalars().all()
+    return [_device_row(d) for d in rows]
 
 
 # ---------- 2. GET /admin/device/all — root-only paged list ----------
@@ -238,7 +241,7 @@ async def list_all_devices(
     """Root-only paged list across every device. `keywords` filters by
     mac_address LIKE OR alias LIKE. Each row is augmented with the bound
     agent's display name via a left join on ai_agent."""
-    base = select(AiDevice, AiAgent.agent_name, _LAST_CHAT_AT).select_from(AiDevice).outerjoin(
+    base = select(AiDevice, AiAgent.agent_name).select_from(AiDevice).outerjoin(
         AiAgent, AiAgent.id == AiDevice.agent_id
     )
     count_base = select(func.count()).select_from(AiDevice)
@@ -264,8 +267,8 @@ async def list_all_devices(
     ).all()
 
     items = [
-        _device_row(dev, agent_name=agent_name, last_chat_at=chat_at)
-        for (dev, agent_name, chat_at) in rows
+        _device_row(dev, agent_name=agent_name)
+        for (dev, agent_name) in rows
     ]
 
     return {"list": items, "total": total, "page": page, "limit": limit}

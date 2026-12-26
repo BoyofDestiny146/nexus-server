@@ -20,7 +20,8 @@ import {
   canAttachWatcher,
   formatWatcherOption,
   watcherAliasPrefill,
-  WATCHER_ONLINE_MS,
+  isAttachWatcherOnline,
+  lastConnectedAtIso,
 } from "@/lib/attachWatcher";
 import { classNames, dayLabel, relativeTime, shortTime } from "@/lib/format";
 import { parseGcalTimeline } from "@/lib/calendarTimeline";
@@ -61,10 +62,7 @@ import type { SamReviewSession } from "@/lib/samConversationReview";
 import { EMPTY_VIRTUAL_AGENT_DISCUSSION, virtualAgentLabel } from "@/lib/virtualAgentBinding";
 
 function isWatcherOnline(lastConnectedAt: string | null | undefined): boolean {
-  if (!lastConnectedAt) return false;
-  const t = new Date(lastConnectedAt).getTime();
-  if (Number.isNaN(t)) return false;
-  return Date.now() - t < WATCHER_ONLINE_MS;
+  return isAttachWatcherOnline(lastConnectedAt);
 }
 
 function deviceTitle(d: DeviceRow): string {
@@ -571,7 +569,7 @@ function PatientDetailView({ id }: { id: string }) {
                           </span>
                           {!online && d.lastConnectedAt ? (
                             <span className="text-slate-muted/80">
-                              · {relativeTime(d.lastConnectedAt)}
+                              · {relativeTime(lastConnectedAtIso(d.lastConnectedAt))}
                             </span>
                           ) : null}
                         </div>

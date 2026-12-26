@@ -229,12 +229,19 @@ async def test_patch_unknown_device_404(client: AsyncClient, admin_token: str):
 
 
 @pytest.mark.asyncio
-async def test_dashboard_last_connected_derived_from_conversation(
+async def test_dashboard_last_connected_uses_this_mac_not_client_chat(
     client: AsyncClient, admin_token: str, db_session: AsyncSession
 ):
-    """Nothing writes ai_device.last_connected_at, so dashboard rows derive it
-    from the device's last chat turn (was always "never")."""
-    from datetime import datetime, timedelta
+    """Dashboard lastConnectedAt is this MAC's last_connected_at.
+
+    A later chat on the same client must not rewrite another Watcher's time,
+    and naive UTC storage must be serialized with an explicit zone.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from careconnect_api.models import AiDevice
 
     await _onboard(client, admin_token, clientDeviceId=_CLIENT_ID)
     agent_id = await _agent_for_client_id(db_session, _CLIENT_ID)
@@ -242,8 +249,24 @@ async def test_dashboard_last_connected_derived_from_conversation(
     resp = await client.get(f"/api/device/bind/{agent_id}", headers=_auth(admin_token))
     body = resp.json()
     assert body["code"] == 0, body
-    assert body["data"][0]["lastConnectedAt"] is None  # no chat yet
+    assert body["data"][0]["lastConnectedAt"] is None
 
     await _add_chat_turn(db_session, agent_id, datetime.utcnow() - timedelta(minutes=2))
     resp = await client.get(f"/api/device/bind/{agent_id}", headers=_auth(admin_token))
-    assert resp.json()["data"][0]["lastConnectedAt"] is not None
+    assert resp.json()["data"][0]["lastConnectedAt"] is None
+
+    connected = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=3)
+    dev = (
+        await db_session.execute(
+            select(AiDevice).where(AiDevice.client_device_id == _CLIENT_ID)
+        )
+    ).scalar_one()
+    dev.last_connected_at = connected
+    await db_session.commit()
+
+    resp = await client.get(f"/api/device/bind/{agent_id}", headers=_auth(admin_token))
+    last = resp.json()["data"][0]["lastConnectedAt"]
+    assert last is not None
+    assert last.endswith("Z")
+    parsed = datetime.fromisoformat(last.replace("Z", "+00:00"))
+    assert abs((parsed.replace(tzinfo=None) - connected).total_seconds()) < 1

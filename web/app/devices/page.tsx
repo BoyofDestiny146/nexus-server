@@ -6,7 +6,10 @@ import { Search, Cpu, Wifi, Volume2, Pencil, Check, X, Loader2 } from "lucide-re
 import { apiGet, apiPatch, ApiError } from "@/lib/api";
 import type { DeviceRow } from "@/lib/types";
 import { classNames, relativeTime } from "@/lib/format";
-import { WATCHER_ONLINE_MS } from "@/lib/attachWatcher";
+import {
+  isAttachWatcherOnline,
+  lastConnectedAtIso,
+} from "@/lib/attachWatcher";
 import { AppShell, PageHeader } from "@/components/AppShell";
 import { RequireAuth } from "@/components/RequireAuth";
 import { EmptyState } from "@/components/EmptyState";
@@ -22,10 +25,12 @@ interface PagedDevices {
 const LIMIT = 25;
 
 function isOnline(lastConnectedAt: string | null | undefined): boolean {
-  if (!lastConnectedAt) return false;
-  const t = new Date(lastConnectedAt).getTime();
-  if (Number.isNaN(t)) return false;
-  return Date.now() - t < WATCHER_ONLINE_MS;
+  return isAttachWatcherOnline(lastConnectedAt);
+}
+
+function lastConnectedLabel(lastConnectedAt: string | null | undefined): string {
+  const iso = lastConnectedAtIso(lastConnectedAt);
+  return iso ? relativeTime(iso) : "never";
 }
 
 // ── Inline Device ID editor (client's external id, PATCH /device/{id}/client-id)
@@ -148,7 +153,7 @@ function DeviceTableRow({ d, onDeleted }: { d: DeviceRow; onDeleted: () => void 
             </span>
           )}
           <span className="text-[12px] text-slate-muted num">
-            {d.lastConnectedAt ? relativeTime(d.lastConnectedAt) : "never"}
+            {lastConnectedLabel(d.lastConnectedAt)}
           </span>
         </div>
         {d.appVersion ? (
@@ -213,7 +218,7 @@ function DeviceCard({ d, onDeleted }: { d: DeviceRow; onDeleted: () => void }) {
       {d.alias && <div className="text-[12px] text-slate-muted">{d.alias}</div>}
       <div className="mt-1.5"><ClientIdCell d={d} /></div>
       <div className="mt-1.5 text-[11px] uppercase tracking-[0.12em] text-slate-muted num">
-        {d.lastConnectedAt ? relativeTime(d.lastConnectedAt) : "never"}
+        {lastConnectedLabel(d.lastConnectedAt)}
       </div>
       {d.appVersion ? (
         <div className="mt-1 text-[11px] text-slate-muted num">{d.appVersion}</div>

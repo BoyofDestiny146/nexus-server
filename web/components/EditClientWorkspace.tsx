@@ -25,13 +25,10 @@ import { GuardrailsFields } from "@/components/clientForm/GuardrailsFields";
 import { KnowledgeAccessFields } from "@/components/clientForm/KnowledgeAccessFields";
 import { ProfileReview } from "@/components/clientForm/ReviewFields";
 import { isVirtualAgent } from "@/lib/virtualAgents";
-import { WATCHER_ONLINE_MS } from "@/lib/attachWatcher";
+import { isAttachWatcherOnline, lastConnectedAtIso } from "@/lib/attachWatcher";
 
 function isWatcherOnline(lastConnectedAt: string | null | undefined): boolean {
-  if (!lastConnectedAt) return false;
-  const t = new Date(lastConnectedAt).getTime();
-  if (Number.isNaN(t)) return false;
-  return Date.now() - t < WATCHER_ONLINE_MS;
+  return isAttachWatcherOnline(lastConnectedAt);
 }
 
 export function EditClientWorkspace({
@@ -303,7 +300,7 @@ function EditDeviceStep({
                     {online ? "Online" : "Bound"}
                   </span>
                   {!online && d.lastConnectedAt ? (
-                    <span className="text-slate-muted">· {relativeTime(d.lastConnectedAt)}</span>
+                    <span className="text-slate-muted">· {relativeTime(lastConnectedAtIso(d.lastConnectedAt))}</span>
                   ) : null}
                 </div>
               </li>

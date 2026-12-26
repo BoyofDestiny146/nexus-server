@@ -16,14 +16,39 @@ export const WATCHER_ALREADY_BOUND_MESSAGE =
 
 export const WATCHER_ONLINE_MS = 5 * 60_000;
 
+/** Parse a device last-connected stamp.
+
+ *  API values are UTC. A missing zone means naive UTC from MariaDB, not local
+ *  Chicago time. Chat timestamps stay on the existing local-naive path.
+ */
+export function parseLastConnectedAt(
+  lastConnectedAt: string | null | undefined,
+): number | null {
+  if (!lastConnectedAt) return null;
+  const raw = lastConnectedAt.trim();
+  if (!raw) return null;
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw);
+  const normalized = hasZone ? raw : `${raw.replace(" ", "T")}Z`;
+  const t = new Date(normalized).getTime();
+  return Number.isNaN(t) ? null : t;
+}
+
 export function isAttachWatcherOnline(
   lastConnectedAt: string | null | undefined,
   now = Date.now(),
 ): boolean {
-  if (!lastConnectedAt) return false;
-  const t = new Date(lastConnectedAt).getTime();
-  if (Number.isNaN(t)) return false;
-  return now - t < WATCHER_ONLINE_MS;
+  const t = parseLastConnectedAt(lastConnectedAt);
+  if (t == null) return false;
+  const age = now - t;
+  return age >= 0 && age < WATCHER_ONLINE_MS;
+}
+
+/** ISO instant for relativeTime/format helpers after UTC normalization. */
+export function lastConnectedAtIso(
+  lastConnectedAt: string | null | undefined,
+): string | null {
+  const t = parseLastConnectedAt(lastConnectedAt);
+  return t == null ? null : new Date(t).toISOString();
 }
 
 /** Dropdown label: alias — MAC — Online, omitting alias when missing. */

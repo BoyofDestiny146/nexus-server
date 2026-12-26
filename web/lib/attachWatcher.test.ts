@@ -12,6 +12,9 @@ import {
   attachWatcherPayload,
   canAttachWatcher,
   formatWatcherOption,
+  isAttachWatcherOnline,
+  lastConnectedAtIso,
+  parseLastConnectedAt,
   watcherAliasPrefill,
 } from "./attachWatcher.ts";
 import type { DeviceRow } from "./types.ts";
@@ -162,6 +165,18 @@ test("Devices page still lists bound and unbound Watchers without a bound filter
 
 test("Devices page shows stored appVersion and the shared five-minute online window", () => {
   assert.match(devicesPage, /d\.appVersion/);
-  assert.match(devicesPage, /WATCHER_ONLINE_MS/);
-  assert.match(detail, /WATCHER_ONLINE_MS/);
+  assert.match(devicesPage, /isAttachWatcherOnline/);
+  assert.match(devicesPage, /lastConnectedAtIso/);
+  assert.match(detail, /isAttachWatcherOnline/);
+});
+
+test("naive UTC last-connected stamps are not treated as local Chicago time", () => {
+  const naiveUtc = "2026-12-26T13:26:19";
+  const parsed = parseLastConnectedAt(naiveUtc);
+  assert.equal(parsed, Date.parse("2026-12-26T13:26:19Z"));
+  assert.equal(lastConnectedAtIso(naiveUtc), "2026-12-26T13:26:19.000Z");
+  const now = Date.parse("2026-12-26T13:28:00Z");
+  assert.equal(isAttachWatcherOnline(naiveUtc, now), true);
+  assert.equal(isAttachWatcherOnline("2026-12-26T13:22:00Z", now), false);
+  assert.equal(isAttachWatcherOnline("2026-12-26T19:26:19Z", now), false);
 });
