@@ -108,9 +108,6 @@ function LibraryView() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<TriggerItem | null>(null);
   const [form, setForm] = useState(EMPTY);
-  const [testUtterance, setTestUtterance] = useState("Display video zone");
-  const [testAgent, setTestAgent] = useState("");
-  const [testResult, setTestResult] = useState<string | null>(null);
   const careLibrary = library?.libraryType === "care_wellness";
 
   useEffect(() => {
@@ -276,23 +273,6 @@ function LibraryView() {
     }
   }
 
-  async function runTest() {
-    if (!testAgent) {
-      setError("Assign this library to an agent, then test against that agent.");
-      return;
-    }
-    try {
-      const result = await apiPost<{ matched: boolean; matchingMethod?: string; command?: string; apiAccepted?: boolean; playerExecuted?: boolean | null; reason?: string; actions?: Array<{ type: string; status: string }> }>(
-        `/agent/${testAgent}/triggers/test`,
-        { utterance: testUtterance, agentId: testAgent, dryRun: true },
-      );
-      const actions = (result.actions || []).map((action) => `${action.type}:${action.status}`).join(", ");
-      setTestResult(`Match: ${result.matched ? "yes" : "no"} · Method: ${result.matchingMethod || "—"} · Command: ${result.command || "—"} · API accepted: ${String(result.apiAccepted)} · Player executed: ${String(result.playerExecuted)} · ${result.reason || ""}${actions ? ` · Actions: ${actions}` : ""}`);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Test failed.");
-    }
-  }
-
   return (
     <>
       <PageHeader
@@ -350,14 +330,6 @@ function LibraryView() {
                   ))}
                 </ul>
               )}
-            </div>
-
-            <div className="card p-5 space-y-3">
-              <div className="text-[12px] uppercase tracking-[0.12em] text-slate-muted">Simulated speech test</div>
-              <input className="input" value={testUtterance} onChange={(e) => setTestUtterance(e.target.value)} aria-label="Simulated speech" />
-              <input className="input" value={testAgent} onChange={(e) => setTestAgent(e.target.value)} placeholder="Agent id to test" />
-              <button type="button" className="btn-primary" onClick={() => void runTest()}>Dry-run test</button>
-              {testResult && <p className="text-[13px] text-slate-deep">{testResult}</p>}
             </div>
           </>
         )}

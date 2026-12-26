@@ -69,6 +69,15 @@ test("Device Interaction form asks for keywords, description, and zone name", ()
   assert.equal(formatTriggerArguments("nexus_show_zone"), '{\n  "v": 1\n}');
 });
 
+test("Trigger library page does not show the simulated speech test", () => {
+  const client = readFileSync(join(here, "../app/triggers/[id]/TriggerLibraryClient.tsx"), "utf8");
+  assert.doesNotMatch(client, /Simulated speech test/);
+  assert.doesNotMatch(client, /Agent id to test/);
+  assert.doesNotMatch(client, /Dry-run test/);
+  assert.match(client, /Add trigger/);
+  assert.match(client, /aria-label="Zone name"/);
+});
+
 test("Virtual and solid agent pages include a Triggers section", () => {
   const patient = readFileSync(join(here, "../app/patients/[id]/PatientDetailClient.tsx"), "utf8");
   const virtual = readFileSync(join(here, "../app/virtual-agents/control/page.tsx"), "utf8");
