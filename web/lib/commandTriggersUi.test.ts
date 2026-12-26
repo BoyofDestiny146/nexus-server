@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseTriggerLibraryId, triggerLibraryHref } from "./triggerLibraryPath.ts";
+import { defaultTriggerArguments, formatTriggerArguments } from "./triggerCommandArgs.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -34,6 +35,21 @@ test("Open uses the dummy trigger page so Caddy does not serve Client detail", (
   assert.equal(parseTriggerLibraryId("/careconnect/triggers/_/", "?id=1"), "1");
   assert.equal(parseTriggerLibraryId("/careconnect/triggers/1/", ""), "1");
   assert.equal(parseTriggerLibraryId("/careconnect/triggers/_/", ""), null);
+});
+
+test("Selecting a command autofills editable versioned arguments", () => {
+  const client = readFileSync(join(here, "../app/triggers/[id]/TriggerLibraryClient.tsx"), "utf8");
+  assert.match(client, /formatTriggerArguments/);
+  assert.match(client, /changeCommand/);
+  assert.match(client, /aria-label="Arguments JSON"/);
+  assert.deepEqual(defaultTriggerArguments("revel_get_status"), {});
+  assert.deepEqual(defaultTriggerArguments("nexus_show_ashely_video"), { v: 1 });
+  assert.deepEqual(defaultTriggerArguments("revel_show_ashely_video"), { v: 1 });
+  assert.deepEqual(defaultTriggerArguments("revel_show_message"), { v: 1, text: "" });
+  assert.deepEqual(defaultTriggerArguments("nexus_show_image"), { v: 1, mediaId: "" });
+  assert.deepEqual(defaultTriggerArguments("revel_play_video"), { v: 1, mediaId: "" });
+  assert.deepEqual(defaultTriggerArguments("nexus_custom_zone"), { v: 1 });
+  assert.equal(formatTriggerArguments("nexus_show_ashely_video"), '{\n  "v": 1\n}');
 });
 
 test("Virtual and solid agent pages include a Triggers section", () => {

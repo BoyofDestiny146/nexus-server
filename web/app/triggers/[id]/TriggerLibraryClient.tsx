@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { apiDelete, apiGet, apiPost, apiPut, ApiError } from "@/lib/api";
 import { parseTriggerLibraryId } from "@/lib/triggerLibraryPath";
+import { formatTriggerArguments } from "@/lib/triggerCommandArgs";
 import { AppShell, PageHeader } from "@/components/AppShell";
 import { RequireAuth } from "@/components/RequireAuth";
 import { Modal } from "@/components/Modal";
@@ -46,7 +47,7 @@ const EMPTY = {
   phrases: "",
   matchingMethod: "exact",
   commandName: "revel_show_ashely_video",
-  arguments: "{}",
+  arguments: formatTriggerArguments("revel_show_ashely_video"),
   spokenResponse: "",
   priority: 0,
   cooldownSeconds: 0,
@@ -102,9 +103,14 @@ function LibraryView() {
   useEffect(() => { void reload(); }, [reload]);
 
   function openCreate() {
+    const commandName = meta?.commands[0] || EMPTY.commandName;
     setEditing(null);
-    setForm({ ...EMPTY, commandName: meta?.commands[0] || EMPTY.commandName });
+    setForm({ ...EMPTY, commandName, arguments: formatTriggerArguments(commandName) });
     setEditorOpen(true);
+  }
+
+  function changeCommand(commandName: string) {
+    setForm({ ...form, commandName, arguments: formatTriggerArguments(commandName) });
   }
 
   function openEdit(item: TriggerItem) {
@@ -243,10 +249,10 @@ function LibraryView() {
           <select className="input" value={form.matchingMethod} onChange={(e) => setForm({ ...form, matchingMethod: e.target.value })}>
             {(meta?.matchingMethods || ["exact", "keyword", "ai_intent"]).map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
-          <select className="input" value={form.commandName} onChange={(e) => setForm({ ...form, commandName: e.target.value })}>
+          <select className="input" value={form.commandName} onChange={(e) => changeCommand(e.target.value)} aria-label="Command">
             {(meta?.commands || []).map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
-          <textarea className="input min-h-20 font-mono text-[12px]" value={form.arguments} onChange={(e) => setForm({ ...form, arguments: e.target.value })} />
+          <textarea className="input min-h-20 font-mono text-[12px]" value={form.arguments} onChange={(e) => setForm({ ...form, arguments: e.target.value })} aria-label="Arguments JSON" />
           <input className="input" placeholder="Optional spoken response" value={form.spokenResponse} onChange={(e) => setForm({ ...form, spokenResponse: e.target.value })} />
           <div className="flex justify-end gap-2">
             <button type="button" className="btn-secondary" onClick={() => setEditorOpen(false)}>Cancel</button>
