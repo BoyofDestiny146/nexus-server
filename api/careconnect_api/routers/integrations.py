@@ -61,6 +61,7 @@ from ..revel_config import (
     tags_from_devices,
 )
 from ..revel_hooks import apply_test_display
+from ..revel_page_status import file_revel_overlay_for_agent
 from ..revel_status import revel_status_for_agent
 from ..revel_write import revel_execute_enabled, revel_puts_attempted
 from ..settings import settings
@@ -317,7 +318,9 @@ async def list_integrations(
     gcal = await _get_row(db, agent_id, PROVIDER_GOOGLE_CALENDAR)
     items = [
         _careconnect_public(cc) if cc is not None else _empty_careconnect(),
-        _revel_public(revel) if revel is not None else _empty_revel(),
+        _revel_public(revel)
+        if revel is not None
+        else (await file_revel_overlay_for_agent(db, agent_id) or _empty_revel()),
         _google_calendar_public(gcal) if gcal is not None else _empty_google_calendar(),
         _directed_logic(),
     ]
@@ -337,6 +340,9 @@ async def get_revel_status(
     await assert_can_access_agent(db, user, agent_id)
     await _require_agent(db, agent_id)
     data = await revel_status_for_agent(db, agent_id, topic_id=topicId)
+    from ..revel_page_status import apply_file_revel_status
+
+    data = await apply_file_revel_status(db, agent_id, data)
     _assert_no_secret_fields(data)
     return data
 
