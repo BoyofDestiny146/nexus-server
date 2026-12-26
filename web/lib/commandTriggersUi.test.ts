@@ -64,3 +64,19 @@ test("Virtual and solid agent pages include a Triggers section", () => {
   assert.match(panel, /Copied/);
   assert.match(panel, /Agent-specific/);
 });
+
+test("Solid and virtual agent control panels can bind or unbind a master library", () => {
+  const solid = readFileSync(join(here, "../components/VoiceSelector.tsx"), "utf8");
+  const virtual = readFileSync(join(here, "../app/virtual-agents/control/page.tsx"), "utf8");
+  const panel = readFileSync(join(here, "../components/AgentTriggersPanel.tsx"), "utf8");
+  assert.match(solid, /AgentTriggersPanel/);
+  assert.match(solid, /Triggers/);
+  assert.match(virtual, /AgentTriggersPanel/);
+  assert.match(panel, /Bind/);
+  assert.match(panel, /Unbind/);
+  assert.match(panel, /Choose a master library/);
+  assert.match(panel, /\/assign/);
+  assert.match(panel, /\/unassign/);
+  assert.match(panel, /Assign/);
+  assert.match(panel, /Copy/);
+});

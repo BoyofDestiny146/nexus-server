@@ -3,7 +3,7 @@
 /**
  * VoiceSelector — per-device voice + speed picker, shown in a centered modal.
  *
- * Renders Agent Personality, Voice / Speed / Length, Preview, volume, test
+ * Renders Agent Personality, Triggers bind, Voice / Speed / Length, Preview, volume, test
  * message, Test Voice, power/sleep, Unbind, and Delete / Reset Device.
  * Personality from GET /api/device/{mac}/personality (MariaDB, never
  * voice_config.json). Voice catalog from GET /api/voices; current voice from
@@ -17,6 +17,7 @@ import { Volume2, Loader2, Check, AlertTriangle, Wifi, Trash2, Play, Unlink2 } f
 import { apiGet, apiPut, apiPost, apiBinary, apiDelete, ApiError } from "@/lib/api";
 import { classNames } from "@/lib/format";
 import { Modal } from "@/components/Modal";
+import { AgentTriggersPanel } from "@/components/AgentTriggersPanel";
 import type { AgentPersonality, DevicePersonalityAssignment, DeviceVoice, VoiceCatalog } from "@/lib/types";
 import { PERSONALITY_SECTION_ORDER } from "@/lib/types";
 import { groupedVoiceOptions, voiceLabel } from "@/lib/voiceCatalog";
@@ -441,6 +442,18 @@ export function VoiceSelector({ mac, deviceId, agentId, agentName, onDeleted, op
               ) : (
                 <div className="text-[11px] text-slate-muted">
                   This Watcher only. Other devices on the same client keep their own assignment. Applies on the next conversation.
+                </div>
+              )}
+            </div>
+            <div className="flex flex-col gap-1 min-w-0">
+              <div className="text-[10px] uppercase tracking-[0.12em] text-slate-muted font-medium">
+                Triggers
+              </div>
+              {agentId ? (
+                <AgentTriggersPanel agentId={agentId} />
+              ) : (
+                <div className="text-[11px] text-slate-muted">
+                  Bind this Watcher to a client before binding a trigger library.
                 </div>
               )}
             </div>

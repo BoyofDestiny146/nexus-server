@@ -59,7 +59,17 @@ export function AgentTriggersPanel({ agentId }: { agentId: string }) {
       await apiPost(`/trigger-libraries/${libraryId}/assign`, { agentId });
       await reload();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not assign library.");
+      setError(e instanceof ApiError ? e.message : "Could not bind library.");
+    }
+  }
+
+  async function unbindSelected() {
+    if (!libraryId) return;
+    try {
+      await apiPost(`/trigger-libraries/${libraryId}/unassign`, { agentId });
+      await reload();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not unbind library.");
     }
   }
 
@@ -78,7 +88,7 @@ export function AgentTriggersPanel({ agentId }: { agentId: string }) {
       await apiPost(`/trigger-libraries/${id}/unassign`, { agentId });
       await reload();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not remove library.");
+      setError(e instanceof ApiError ? e.message : "Could not unbind library.");
     }
   }
 
@@ -134,16 +144,22 @@ export function AgentTriggersPanel({ agentId }: { agentId: string }) {
     <div className="space-y-3">
       {error && <p className="text-[12px] text-risk-urgent">{error}</p>}
       <div className="flex flex-col gap-2">
+        <div className="text-[10px] uppercase tracking-[0.12em] text-slate-muted font-medium">Trigger library</div>
         <select className="input" value={libraryId} onChange={(e) => setLibraryId(e.target.value)} aria-label="Trigger library">
-          <option value="">Select a library</option>
+          <option value="">Choose a master library</option>
           {libraries.map((library) => (
             <option key={library.id} value={library.id}>{library.name}</option>
           ))}
         </select>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-primary text-[12px]" onClick={() => void assign()} aria-label="Bind trigger library">Bind</button>
+          <button type="button" className="btn-secondary text-[12px]" onClick={() => void unbindSelected()} aria-label="Unbind trigger library">Unbind</button>
           <button type="button" className="btn-secondary text-[12px]" onClick={() => void assign()}>Assign</button>
           <button type="button" className="btn-secondary text-[12px]" onClick={() => void copy()}>Copy</button>
         </div>
+        <p className="text-[11px] text-slate-muted">
+          Bind keeps a live association with the master library. Copy makes independent triggers for this agent.
+        </p>
       </div>
       {data?.assigned.map((row) => (
         <div key={row.libraryId} className="rounded-card border border-slate-line/70 px-2.5 py-2">
@@ -151,7 +167,7 @@ export function AgentTriggersPanel({ agentId }: { agentId: string }) {
           <div className="text-[11px] uppercase tracking-[0.12em] text-slate-muted">Assigned{row.pendingReview ? " · review required" : ""}</div>
           <div className="mt-1 flex gap-2">
             {row.pendingReview && <button type="button" className="btn-ghost text-[12px]" onClick={() => void review(row.libraryId)}>Review</button>}
-            <button type="button" className="btn-ghost text-[12px]" onClick={() => void remove(row.libraryId)}>Remove</button>
+            <button type="button" className="btn-ghost text-[12px]" onClick={() => void remove(row.libraryId)}>Unbind</button>
           </div>
         </div>
       ))}
