@@ -869,6 +869,7 @@ class CcTriggerLibrary(Base):
     description: Mapped[str | None] = mapped_column(String(512), nullable=True)
     enabled: Mapped[int] = mapped_column(SmallInteger, default=1)
     revision: Mapped[int] = mapped_column(Integer, default=1)
+    library_type: Mapped[str] = mapped_column(String(32), nullable=False, default="device_interaction")
     created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
@@ -901,6 +902,7 @@ class CcTriggerLibraryItem(Base):
     priority: Mapped[int] = mapped_column(Integer, default=0)
     cooldown_seconds: Mapped[int] = mapped_column(Integer, default=0)
     enabled: Mapped[int] = mapped_column(SmallInteger, default=1)
+    actions_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
@@ -959,6 +961,7 @@ class CcAgentTrigger(Base):
     priority: Mapped[int] = mapped_column(Integer, default=0)
     cooldown_seconds: Mapped[int] = mapped_column(Integer, default=0)
     enabled: Mapped[int] = mapped_column(SmallInteger, default=1)
+    actions_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
@@ -1042,4 +1045,71 @@ class CcTriggerAssignmentHistory(Base):
     action: Mapped[str] = mapped_column(String(32), nullable=False)
     detail_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+
+
+class CcTriggerEvent(Base):
+    """One matched trigger event. Idempotency prevents a second run."""
+
+    __tablename__ = "cc_trigger_event"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_cc_trigger_event_key"),
+        Index("idx_cc_trigger_event_agent", "agent_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    agent_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    trigger_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    trigger_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    matched_phrase: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+
+
+class CcTriggerEventAction(Base):
+    """Result of one action on a matched trigger event."""
+
+    __tablename__ = "cc_trigger_event_action"
+    __table_args__ = (
+        UniqueConstraint("event_id", "action_type", "sort_order", name="uq_cc_trigger_event_action"),
+        Index("idx_cc_trigger_event_action_event", "event_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    event_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    action_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    result_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+
+
+class CcCareNotification(Base):
+    """Configured caregiver notification. Delivery is simulated until authorized."""
+
+    __tablename__ = "cc_care_notification"
+    __table_args__ = (
+        Index("idx_cc_care_notification_agent", "agent_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    event_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    agent_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    organization_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False)
+    message: Mapped[str] = mapped_column(String(240), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    delivery_confirmed: Mapped[int] = mapped_column(SmallInteger, default=0)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+
 

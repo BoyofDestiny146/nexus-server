@@ -524,6 +524,7 @@ async def evaluate_utterance(
     source: str,
     dry_run: bool = False,
     execute: bool = True,
+    message_id: int | None = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     from .command_trigger_library import effective_triggers_for_agent, resolve_execution_mac
@@ -605,31 +606,82 @@ async def evaluate_utterance(
         base["reason"] = "matched_not_executed"
         return base
 
+    approved = await approved_commands(db, INTEGRATION_REVEL)
+
+    async def _execute_device(action: dict[str, Any], *, mac: str | None, dry_run: bool) -> dict[str, Any]:
+        try:
+            return await execute_revel_command(
+                str(action.get("commandName") or trigger.get("commandName")),
+                dict(action.get("arguments") or trigger.get("arguments") or {}),
+                mac=mac,
+                dry_run=dry_run,
+                approved=approved,
+            )
+        except (RevelRestError, ValueError) as exc:
+            return {
+                "action": action.get("commandName") or trigger.get("commandName"),
+                "apiAccepted": False,
+                "playerExecuted": False,
+                "reason": str(exc),
+                "dryRun": dry_run,
+            }
+
+    from .command_trigger_runtime import run_trigger_actions
+
     try:
-        result = await execute_revel_command(
-            str(trigger.get("commandName")),
-            dict(trigger.get("arguments") or {}),
-            mac=mac,
+        ran = await run_trigger_actions(
+            db,
+            trigger=trigger,
+            agent_id=agent_id,
+            utterance=utterance,
+            source=source,
             dry_run=dry_run,
-            approved=await approved_commands(db, str(trigger.get("integration") or INTEGRATION_REVEL)),
+            execute_device=_execute_device,
+            mac=mac,
+            message_id=message_id,
         )
     except (RevelRestError, ValueError) as exc:
-        result = {
-            "action": trigger.get("commandName"),
-            "apiAccepted": False,
-            "playerExecuted": False,
-            "reason": str(exc),
-            "dryRun": dry_run,
+        ran = {
+            "duplicate": False,
+            "actions": [],
+            "device": {
+                "action": trigger.get("commandName"),
+                "apiAccepted": False,
+                "playerExecuted": False,
+                "reason": str(exc),
+                "dryRun": dry_run,
+            },
+            "spokenResponse": trigger.get("spokenResponse"),
         }
 
+    if ran.get("duplicate"):
+        base["reason"] = "duplicate"
+        base["handled"] = True
+        base["executed"] = False
+        base["eventId"] = ran.get("eventId")
+        base["actions"] = ran.get("actions") or []
+        base["spokenResponse"] = trigger.get("spokenResponse") or "That command was just used."
+        return base
+
+    result = ran.get("device") or {
+        "action": trigger.get("commandName"),
+        "apiAccepted": False,
+        "playerExecuted": None,
+        "reason": "ok",
+        "dryRun": dry_run,
+    }
     duration_ms = int((time.perf_counter() - started) * 1000)
-    safe = _safe_result(result)
+    safe = _safe_result(result if isinstance(result, dict) else {})
     base["result"] = safe
     base["apiAccepted"] = bool(safe.get("apiAccepted"))
     base["playerExecuted"] = safe.get("playerExecuted")
     base["executed"] = bool(safe.get("apiAccepted")) and not dry_run
     base["handled"] = True
     base["reason"] = str(safe.get("reason") or "ok")
+    base["spokenResponse"] = ran.get("spokenResponse") or trigger.get("spokenResponse")
+    base["eventId"] = ran.get("eventId")
+    base["actions"] = ran.get("actions") or []
+    base["assessment"] = ran.get("assessment")
     if not dry_run:
         _mark_fire(trigger, agent_id)
     await _record_history(

@@ -49,6 +49,7 @@ class LibraryIn(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     description: str | None = Field(default=None, max_length=512)
     enabled: bool = True
+    libraryType: str = Field(default="device_interaction", max_length=32)
 
 
 class LibraryPatch(BaseModel):
@@ -67,7 +68,7 @@ class TriggerIn(BaseModel):
     phrases: list[str] = Field(min_length=1)
     matchingMethod: str = Field(min_length=1, max_length=16)
     integration: str = Field(default="revel", max_length=32)
-    commandName: str = Field(min_length=1, max_length=64)
+    commandName: str | None = Field(default=None, max_length=64)
     arguments: dict[str, Any] | str | None = None
     spokenResponse: str | None = Field(default=None, max_length=240)
     priority: int = 0
@@ -76,6 +77,10 @@ class TriggerIn(BaseModel):
     deviceMac: str | None = None
     targetDisplay: str | None = None
     agentId: str | None = None
+    libraryType: str | None = Field(default=None, max_length=32)
+    actions: list[dict[str, Any]] | None = None
+    messageText: str | None = Field(default=None, max_length=240)
+    mediaId: str | None = Field(default=None, max_length=80)
 
 
 class TriggerPatch(BaseModel):
@@ -92,6 +97,9 @@ class TriggerPatch(BaseModel):
     priority: int | None = None
     cooldownSeconds: int | None = Field(default=None, ge=0, le=86400)
     enabled: bool | None = None
+    actions: list[dict[str, Any]] | None = None
+    messageText: str | None = Field(default=None, max_length=240)
+    mediaId: str | None = Field(default=None, max_length=80)
 
 
 class AssignIn(BaseModel):
@@ -107,6 +115,7 @@ class TestIn(BaseModel):
     agentId: str = Field(min_length=1, max_length=32)
     deviceMac: str | None = Field(default=None, max_length=32)
     dryRun: bool = True
+    messageId: int | None = None
 
 
 class ApproveIn(BaseModel):
@@ -122,6 +131,7 @@ class VoiceIn(BaseModel):
     utterance: str = Field(min_length=1, max_length=1024)
     agentId: str = Field(min_length=1, max_length=32)
     deviceMac: str | None = Field(default=None, max_length=32)
+    messageId: int | None = None
 
 
 class EnabledIn(BaseModel):
@@ -149,6 +159,15 @@ async def library_meta(
         "matchingMethods": ["exact", "keyword", "ai_intent"],
         "commands": await approved_commands(db, "revel"),
         "laterIntegrations": ["homey", "plugs", "lighting", "bridgingcare", "mcp", "reminders"],
+        "libraryTypes": ["device_interaction", "care_wellness"],
+        "actionTypes": [
+            "spoken_response",
+            "device_command",
+            "care_wellness_assessment",
+            "caregiver_notification",
+            "portal_information",
+        ],
+        "futureActionTypes": ["external_integration"],
     }
 
 
@@ -424,6 +443,7 @@ async def test_agent_triggers(
         source="admin_test",
         dry_run=payload.dryRun,
         execute=True,
+        message_id=payload.messageId,
     )
 
 
@@ -494,4 +514,5 @@ async def internal_evaluate_trigger(
         source="voice",
         dry_run=False,
         execute=True,
+        message_id=payload.messageId,
     )

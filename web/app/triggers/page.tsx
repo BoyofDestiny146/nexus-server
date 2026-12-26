@@ -25,6 +25,7 @@ interface Library {
   revision: number;
   assignedAgents: AssignedAgent[];
   assignedCount: number;
+  libraryType?: string;
   triggers?: Array<{ id: number; name: string }>;
 }
 
@@ -45,6 +46,7 @@ function TriggersView() {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [libraryType, setLibraryType] = useState("device_interaction");
   const [deleteTarget, setDeleteTarget] = useState<Library | null>(null);
 
   const reload = useCallback(async () => {
@@ -66,10 +68,11 @@ function TriggersView() {
 
   async function create() {
     try {
-      await apiPost("/trigger-libraries", { name, description: description || null });
+      await apiPost("/trigger-libraries", { name, description: description || null, libraryType });
       setCreating(false);
       setName("");
       setDescription("");
+      setLibraryType("device_interaction");
       await reload();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not create library.");
@@ -135,7 +138,7 @@ function TriggersView() {
                     <Link href={triggerLibraryHref(row.id)} className="display-3 text-slate-deep hover:underline">{row.name}</Link>
                     <p className="mt-1 text-[13px] text-slate-muted">{row.description || "—"}</p>
                     <div className="mt-2 text-[11px] uppercase tracking-[0.12em] text-slate-muted">
-                      {row.enabled ? "Enabled" : "Disabled"} · revision {row.revision} · {row.assignedCount} assigned
+                      {row.libraryType === "care_wellness" ? "Care & Wellness" : "Device Interaction"} · {row.enabled ? "Enabled" : "Disabled"} · revision {row.revision} · {row.assignedCount} assigned
                     </div>
                     {row.assignedAgents?.length > 0 && (
                       <p className="mt-2 text-[12px] text-slate">
@@ -167,6 +170,13 @@ function TriggersView() {
         <div className="space-y-3">
           <input className="input" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
           <input className="input" placeholder="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
+          <label className="block text-[12px] text-slate-muted">
+            Library type
+            <select className="input mt-1" value={libraryType} onChange={(e) => setLibraryType(e.target.value)} aria-label="Library type">
+              <option value="device_interaction">Device Interaction</option>
+              <option value="care_wellness">Care & Wellness</option>
+            </select>
+          </label>
           <div className="flex justify-end gap-2">
             <button type="button" className="btn-secondary" onClick={() => setCreating(false)}>Cancel</button>
             <button type="button" className="btn-primary" onClick={() => void create()}>Save</button>

@@ -15,6 +15,16 @@ from .command_trigger import (
     parse_arguments,
     validate_trigger_fields,
 )
+from .command_trigger_actions import (
+    LIBRARY_CARE,
+    LIBRARY_DEVICE,
+    dump_actions,
+    legacy_fields_from_actions,
+    load_actions,
+    normalize_actions,
+    parse_library_type,
+)
+from .command_trigger_match import MATCH_METHODS
 from .models import (
     AiAgent,
     AiDevice,
@@ -36,7 +46,7 @@ _COMMAND_FIELDS = ("commandName", "arguments", "integration")
 
 
 def _public_item(row: CcTriggerLibraryItem) -> dict[str, Any]:
-    return {
+    item = {
         "id": row.id,
         "libraryId": row.library_id,
         "name": row.name,
@@ -50,11 +60,14 @@ def _public_item(row: CcTriggerLibraryItem) -> dict[str, Any]:
         "priority": row.priority,
         "cooldownSeconds": row.cooldown_seconds,
         "enabled": bool(row.enabled),
+        "actionsJson": row.actions_json,
     }
+    item["actions"] = load_actions(row.actions_json, item)
+    return item
 
 
 def _public_agent_trigger(row: CcAgentTrigger) -> dict[str, Any]:
-    return {
+    item = {
         "id": row.id,
         "agentId": row.agent_id,
         "source": row.source,
@@ -71,7 +84,10 @@ def _public_agent_trigger(row: CcAgentTrigger) -> dict[str, Any]:
         "priority": row.priority,
         "cooldownSeconds": row.cooldown_seconds,
         "enabled": bool(row.enabled),
+        "actionsJson": row.actions_json,
     }
+    item["actions"] = load_actions(row.actions_json, item)
+    return item
 
 
 async def _record(
@@ -136,6 +152,7 @@ def public_library(row: CcTriggerLibrary, *, agents: list[dict[str, Any]] | None
         "description": row.description,
         "enabled": bool(row.enabled),
         "revision": row.revision,
+        "libraryType": row.library_type or LIBRARY_DEVICE,
         "assignedAgents": agents or [],
         "assignedCount": len(agents or []),
     }
@@ -178,11 +195,13 @@ async def create_library(db: AsyncSession, payload: dict[str, Any]) -> dict[str,
     name = str(payload.get("name") or "").strip()
     if not name:
         raise ValueError("name is required")
+    library_type = parse_library_type(payload.get("libraryType"))
     row = CcTriggerLibrary(
         name=name[:128],
         description=(str(payload.get("description") or "").strip() or None),
         enabled=1 if payload.get("enabled", True) else 0,
         revision=1,
+        library_type=library_type,
     )
     db.add(row)
     await db.flush()
@@ -203,6 +222,8 @@ async def update_library(db: AsyncSession, library_id: int, payload: dict[str, A
         row.description = str(payload.get("description") or "").strip() or None
     if "enabled" in payload and payload["enabled"] is not None:
         row.enabled = 1 if payload["enabled"] else 0
+    if payload.get("libraryType") and parse_library_type(payload.get("libraryType")) != (row.library_type or LIBRARY_DEVICE):
+        raise ValueError("library type is chosen at creation and cannot be changed")
     row.revision = int(row.revision or 1) + 1
     await _snapshot(db, row)
     await _record(db, action="update_library", library_id=row.id)
@@ -217,7 +238,12 @@ async def duplicate_library(db: AsyncSession, library_id: int, name: str | None 
         raise KeyError("library not found")
     copy = await create_library(
         db,
-        {"name": name or f"Copy of {row.name}", "description": row.description, "enabled": bool(row.enabled)},
+        {
+            "name": name or f"Copy of {row.name}",
+            "description": row.description,
+            "enabled": bool(row.enabled),
+            "libraryType": row.library_type or LIBRARY_DEVICE,
+        },
     )
     for item in await list_library_items(db, library_id):
         await create_library_item(db, copy["id"], item)
@@ -310,13 +336,101 @@ def _reject_master_device_fields(payload: dict[str, Any]) -> None:
         raise ValueError("master libraries cannot embed a device or display id")
 
 
+def _validate_care_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        raise ValueError("name is required")
+    method = str(payload.get("matchingMethod") or "keyword").strip() or "keyword"
+    if method not in MATCH_METHODS:
+        raise ValueError("matching method must be exact, keyword, or ai_intent")
+    phrases = payload.get("phrases") or []
+    if isinstance(phrases, str):
+        phrases = [part.strip() for part in phrases.split("\n") if part.strip()]
+    if not isinstance(phrases, list) or not [str(p).strip() for p in phrases if str(p).strip()]:
+        raise ValueError("at least one phrase is required")
+    spoken = str(payload.get("spokenResponse") or "").strip() or None
+    if spoken and len(spoken) > 240:
+        raise ValueError("spoken response is too long")
+    return {
+        "name": name[:128],
+        "description": (str(payload.get("description") or "").strip() or None),
+        "phrases": [str(p).strip()[:200] for p in phrases if str(p).strip()],
+        "matching_method": method,
+        "integration": LIBRARY_CARE,
+        "command_name": "care_wellness",
+        "arguments": {},
+        "spoken_response": spoken,
+        "priority": int(payload.get("priority") or 0),
+        "cooldown_seconds": max(0, int(payload.get("cooldownSeconds") or 0)),
+        "enabled": 1 if payload.get("enabled", True) else 0,
+    }
+
+
+async def _prepare_item_fields(
+    db: AsyncSession,
+    payload: dict[str, Any],
+    *,
+    library_type: str,
+    require_agent: bool,
+) -> dict[str, Any]:
+    library_type = parse_library_type(library_type)
+    allowed = await approved_commands(db, INTEGRATION_REVEL)
+    actions = normalize_actions(
+        payload.get("actions"),
+        library_type=library_type,
+        legacy=payload,
+        allowed_commands=allowed,
+    )
+    legacy = legacy_fields_from_actions(actions, library_type)
+    merged = {
+        **payload,
+        "integration": legacy["integration"],
+        "commandName": legacy["commandName"],
+        "arguments": legacy["arguments"],
+        "spokenResponse": legacy["spokenResponse"] or payload.get("spokenResponse"),
+    }
+    if library_type == LIBRARY_CARE:
+        fields = _validate_care_fields(merged)
+    else:
+        fields = validate_trigger_fields(
+            merged,
+            allowed,
+            require_agent=require_agent,
+            allow_device=False,
+        )
+    fields["actions"] = actions
+    fields["actions_json"] = dump_actions(actions)
+    return fields
+
+
+def _actions_payload_for_update(library_type: str, current: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    merged = {**current, **payload}
+    if payload.get("actions"):
+        return merged
+    if parse_library_type(library_type) == LIBRARY_CARE:
+        actions = [dict(action) for action in (current.get("actions") or [])]
+        if "spokenResponse" in payload:
+            spoken = str(payload.get("spokenResponse") or "").strip()
+            actions = [action for action in actions if action.get("type") != "spoken_response"]
+            if spoken:
+                actions.append({"type": "spoken_response", "order": 10, "condition": "always", "text": spoken})
+        merged["actions"] = actions
+        return merged
+    merged.pop("actions", None)
+    return merged
+
+
 async def create_library_item(db: AsyncSession, library_id: int, payload: dict[str, Any]) -> dict[str, Any]:
     library = await get_library(db, library_id)
     if library is None:
         raise KeyError("library not found")
     _reject_master_device_fields(payload)
-    allowed = await approved_commands(db, str(payload.get("integration") or INTEGRATION_REVEL))
-    fields = validate_trigger_fields(payload, allowed, require_agent=False, allow_device=False)
+    fields = await _prepare_item_fields(
+        db,
+        payload,
+        library_type=library.library_type or LIBRARY_DEVICE,
+        require_agent=False,
+    )
     row = CcTriggerLibraryItem(
         library_id=library_id,
         name=fields["name"],
@@ -330,6 +444,7 @@ async def create_library_item(db: AsyncSession, library_id: int, payload: dict[s
         priority=fields["priority"],
         cooldown_seconds=fields["cooldown_seconds"],
         enabled=fields["enabled"],
+        actions_json=fields["actions_json"],
     )
     db.add(row)
     library.revision = int(library.revision or 1) + 1
@@ -359,10 +474,15 @@ async def update_library_item(
         raise KeyError("trigger not found")
     _reject_master_device_fields(payload)
     current = _public_item(row)
-    merged = {**current, **payload}
-    allowed = await approved_commands(db, str(merged.get("integration") or INTEGRATION_REVEL))
-    fields = validate_trigger_fields(merged, allowed, require_agent=False, allow_device=False)
-    command_changed = any(current.get(key) != merged.get(key) for key in _COMMAND_FIELDS)
+    library_type = library.library_type or LIBRARY_DEVICE
+    merged = _actions_payload_for_update(library_type, current, payload)
+    fields = await _prepare_item_fields(db, merged, library_type=library_type, require_agent=False)
+    command_changed = (
+        current.get("commandName") != fields["command_name"]
+        or current.get("arguments") != fields["arguments"]
+        or current.get("integration") != fields["integration"]
+        or (bool(payload.get("actions")) and current.get("actions") != fields["actions"])
+    )
     row.name = fields["name"]
     row.description = fields["description"]
     row.phrases_json = json.dumps(fields["phrases"])
@@ -374,6 +494,7 @@ async def update_library_item(
     row.priority = fields["priority"]
     row.cooldown_seconds = fields["cooldown_seconds"]
     row.enabled = fields["enabled"]
+    row.actions_json = fields["actions_json"]
     library.revision = int(library.revision or 1) + 1
     if command_changed:
         assignments = (
@@ -473,6 +594,7 @@ async def copy_library(db: AsyncSession, library_id: int, agent_id: str) -> dict
             priority=item["priority"],
             cooldown_seconds=item["cooldownSeconds"],
             enabled=1 if item["enabled"] else 0,
+            actions_json=item.get("actionsJson") or dump_actions(item.get("actions") or []),
         )
         db.add(row)
         created.append(item["name"])
@@ -618,8 +740,15 @@ async def save_override(
 
 
 async def create_agent_trigger(db: AsyncSession, agent_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    allowed = await approved_commands(db, str(payload.get("integration") or INTEGRATION_REVEL))
-    fields = validate_trigger_fields({**payload, "agentId": agent_id}, allowed, require_agent=True, allow_device=False)
+    library_type = parse_library_type(payload.get("libraryType") or LIBRARY_DEVICE)
+    if any(isinstance(action, dict) and action.get("type") == "care_wellness_assessment" for action in (payload.get("actions") or [])):
+        library_type = LIBRARY_CARE
+    fields = await _prepare_item_fields(
+        db,
+        {**payload, "agentId": agent_id},
+        library_type=library_type,
+        require_agent=True,
+    )
     row = CcAgentTrigger(
         agent_id=agent_id,
         source=SOURCE_AGENT,
@@ -634,6 +763,7 @@ async def create_agent_trigger(db: AsyncSession, agent_id: str, payload: dict[st
         priority=fields["priority"],
         cooldown_seconds=fields["cooldown_seconds"],
         enabled=fields["enabled"],
+        actions_json=fields["actions_json"],
     )
     db.add(row)
     await _record(db, action="create_agent_trigger", agent_id=agent_id, detail={"name": row.name})
@@ -653,9 +783,9 @@ async def update_agent_trigger(
     if row is None:
         raise KeyError("trigger not found")
     current = _public_agent_trigger(row)
-    merged = {**current, **payload, "agentId": agent_id}
-    allowed = await approved_commands(db, str(merged.get("integration") or INTEGRATION_REVEL))
-    fields = validate_trigger_fields(merged, allowed, require_agent=True, allow_device=False)
+    library_type = LIBRARY_CARE if current.get("integration") == LIBRARY_CARE else LIBRARY_DEVICE
+    merged = _actions_payload_for_update(library_type, current, {**payload, "agentId": agent_id})
+    fields = await _prepare_item_fields(db, merged, library_type=library_type, require_agent=True)
     row.name = fields["name"]
     row.description = fields["description"]
     row.phrases_json = json.dumps(fields["phrases"])
@@ -667,6 +797,7 @@ async def update_agent_trigger(
     row.priority = fields["priority"]
     row.cooldown_seconds = fields["cooldown_seconds"]
     row.enabled = fields["enabled"]
+    row.actions_json = fields["actions_json"]
     await db.commit()
     await db.refresh(row)
     return _public_agent_trigger(row)
@@ -700,6 +831,18 @@ def _apply_override(item: dict[str, Any], override: CcTriggerOverride | None) ->
         out["spokenResponse"] = override.spoken_response
     if override.priority is not None:
         out["priority"] = override.priority
+    actions = [dict(action) for action in (out.get("actions") or [])]
+    for action in actions:
+        if action.get("type") == "device_command":
+            if override.command_name:
+                action["commandName"] = override.command_name
+            if override.arguments_json:
+                action["arguments"] = out.get("arguments") or {}
+        if action.get("type") == "spoken_response" and override.spoken_response is not None:
+            action["text"] = override.spoken_response
+    if actions:
+        out["actions"] = actions
+        out["actionsJson"] = dump_actions(actions)
     out["overridden"] = True
     out["pendingReview"] = bool(override.pending_review)
     return out

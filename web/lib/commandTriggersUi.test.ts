@@ -23,6 +23,18 @@ test("Triggers library page supports create, search, duplicate, and assigned age
   assert.match(page, /\/trigger-libraries/);
   assert.match(page, /Duplicate/);
   assert.match(page, /assigned/);
+  assert.match(page, /Library type/);
+  assert.match(page, /Device Interaction/);
+  assert.match(page, /Care & Wellness/);
+});
+
+test("Care and Wellness editor uses structured fields instead of required JSON", () => {
+  const client = readFileSync(join(here, "../app/triggers/[id]/TriggerLibraryClient.tsx"), "utf8");
+  assert.match(client, /Run Care & Wellness assessment/);
+  assert.match(client, /Configure caregiver notification/);
+  assert.match(client, /Look up portal information/);
+  assert.match(client, /Notification message/);
+  assert.match(client, /careActions/);
 });
 
 test("Open uses the dummy trigger page so Caddy does not serve Client detail", () => {
@@ -42,6 +54,9 @@ test("Selecting a command autofills editable versioned arguments", () => {
   assert.match(client, /formatTriggerArguments/);
   assert.match(client, /changeCommand/);
   assert.match(client, /aria-label="Arguments JSON"/);
+  assert.match(client, /Advanced JSON/);
+  assert.match(client, /Message text/);
+  assert.match(client, /Media id/);
   assert.deepEqual(defaultTriggerArguments("revel_get_status"), {});
   assert.deepEqual(defaultTriggerArguments("nexus_show_ashely_video"), { v: 1 });
   assert.deepEqual(defaultTriggerArguments("revel_show_ashely_video"), { v: 1 });

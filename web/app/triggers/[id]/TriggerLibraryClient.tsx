@@ -6,10 +6,26 @@ import { useParams } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { apiDelete, apiGet, apiPost, apiPut, ApiError } from "@/lib/api";
 import { parseTriggerLibraryId } from "@/lib/triggerLibraryPath";
-import { formatTriggerArguments } from "@/lib/triggerCommandArgs";
+import { defaultTriggerArguments, formatTriggerArguments } from "@/lib/triggerCommandArgs";
 import { AppShell, PageHeader } from "@/components/AppShell";
 import { RequireAuth } from "@/components/RequireAuth";
 import { Modal } from "@/components/Modal";
+
+interface TriggerAction {
+  type: string;
+  order?: number;
+  condition?: string;
+  text?: string;
+  commandName?: string;
+  arguments?: Record<string, unknown>;
+  message?: string;
+  severity?: string;
+  minSeverity?: string;
+  knowledgeBaseIds?: number[];
+  question?: string;
+  messageText?: string;
+  mediaId?: string;
+}
 
 interface TriggerItem {
   id: number;
@@ -23,6 +39,7 @@ interface TriggerItem {
   priority: number;
   cooldownSeconds: number;
   enabled: boolean;
+  actions?: TriggerAction[];
 }
 
 interface LibraryDetail {
@@ -31,6 +48,7 @@ interface LibraryDetail {
   description?: string | null;
   enabled: boolean;
   revision: number;
+  libraryType?: string;
   assignedAgents: Array<{ agentId: string; agentName: string; pendingReview: boolean }>;
   triggers: TriggerItem[];
   history?: Array<{ action: string; agentId?: string | null; createdAt?: string | null }>;
@@ -41,6 +59,9 @@ interface Meta {
   matchingMethods: string[];
 }
 
+const MESSAGE_COMMANDS = new Set(["revel_show_message", "nexus_show_message"]);
+const MEDIA_COMMANDS = new Set(["revel_show_image", "nexus_show_image", "revel_play_video", "nexus_play_video"]);
+
 const EMPTY = {
   name: "",
   description: "",
@@ -49,6 +70,17 @@ const EMPTY = {
   commandName: "revel_show_ashely_video",
   arguments: formatTriggerArguments("revel_show_ashely_video"),
   spokenResponse: "",
+  messageText: "",
+  mediaId: "",
+  runAssessment: true,
+  notifyCaregiver: false,
+  notifyMessage: "",
+  severity: "elevated",
+  minSeverity: "elevated",
+  portalLookup: false,
+  knowledgeBaseIds: "",
+  portalQuestion: "",
+  showAdvanced: false,
   priority: 0,
   cooldownSeconds: 0,
   enabled: true,
@@ -76,6 +108,7 @@ function LibraryView() {
   const [testUtterance, setTestUtterance] = useState("Display video zone");
   const [testAgent, setTestAgent] = useState("");
   const [testResult, setTestResult] = useState<string | null>(null);
+  const careLibrary = library?.libraryType === "care_wellness";
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -105,15 +138,30 @@ function LibraryView() {
   function openCreate() {
     const commandName = meta?.commands[0] || EMPTY.commandName;
     setEditing(null);
-    setForm({ ...EMPTY, commandName, arguments: formatTriggerArguments(commandName) });
+    setForm({
+      ...EMPTY,
+      matchingMethod: careLibrary ? "keyword" : "exact",
+      commandName,
+      arguments: formatTriggerArguments(commandName),
+    });
     setEditorOpen(true);
   }
 
   function changeCommand(commandName: string) {
-    setForm({ ...form, commandName, arguments: formatTriggerArguments(commandName) });
+    const defaults = defaultTriggerArguments(commandName);
+    setForm({
+      ...form,
+      commandName,
+      arguments: formatTriggerArguments(commandName),
+      messageText: typeof defaults.text === "string" ? defaults.text : form.messageText,
+      mediaId: typeof defaults.mediaId === "string" ? defaults.mediaId : form.mediaId,
+    });
   }
 
   function openEdit(item: TriggerItem) {
+    const notify = (item.actions || []).find((action) => action.type === "caregiver_notification");
+    const portal = (item.actions || []).find((action) => action.type === "portal_information");
+    const assessment = (item.actions || []).find((action) => action.type === "care_wellness_assessment");
     setEditing(item);
     setForm({
       name: item.name,
@@ -123,6 +171,17 @@ function LibraryView() {
       commandName: item.commandName,
       arguments: JSON.stringify(item.arguments || {}, null, 2),
       spokenResponse: item.spokenResponse || "",
+      messageText: String(item.arguments?.text || ""),
+      mediaId: String(item.arguments?.mediaId || ""),
+      runAssessment: Boolean(assessment) || careLibrary,
+      notifyCaregiver: Boolean(notify),
+      notifyMessage: notify?.message || "",
+      severity: notify?.severity || "elevated",
+      minSeverity: notify?.minSeverity || "elevated",
+      portalLookup: Boolean(portal),
+      knowledgeBaseIds: (portal?.knowledgeBaseIds || []).join(", "),
+      portalQuestion: portal?.question || "",
+      showAdvanced: false,
       priority: item.priority,
       cooldownSeconds: item.cooldownSeconds,
       enabled: item.enabled,
@@ -130,27 +189,93 @@ function LibraryView() {
     setEditorOpen(true);
   }
 
-  async function save() {
-    let parsed: Record<string, unknown> = {};
-    try {
-      parsed = JSON.parse(form.arguments || "{}");
-    } catch {
-      setError("Arguments must be valid JSON.");
-      return;
+  function careActions() {
+    const actions: TriggerAction[] = [];
+    if (form.spokenResponse.trim()) {
+      actions.push({ type: "spoken_response", order: 10, condition: "always", text: form.spokenResponse.trim() });
     }
-    const body = {
-      name: form.name,
-      description: form.description || null,
-      phrases: form.phrases.split("\n").map((p) => p.trim()).filter(Boolean),
-      matchingMethod: form.matchingMethod,
-      integration: "revel",
+    if (form.runAssessment) {
+      actions.push({ type: "care_wellness_assessment", order: 20, condition: "always" });
+    }
+    if (form.portalLookup) {
+      actions.push({
+        type: "portal_information",
+        order: 30,
+        condition: "always",
+        knowledgeBaseIds: form.knowledgeBaseIds.split(",").map((part) => Number(part.trim())).filter((value) => value > 0),
+        question: form.portalQuestion.trim(),
+      });
+    }
+    if (form.notifyCaregiver) {
+      actions.push({
+        type: "caregiver_notification",
+        order: 40,
+        condition: "min_severity",
+        minSeverity: form.minSeverity,
+        severity: form.severity,
+        message: form.notifyMessage.trim(),
+      });
+    }
+    return actions;
+  }
+
+  function deviceActions(parsed: Record<string, unknown>) {
+    const actions: TriggerAction[] = [];
+    if (form.spokenResponse.trim()) {
+      actions.push({ type: "spoken_response", order: 10, condition: "always", text: form.spokenResponse.trim() });
+    }
+    actions.push({
+      type: "device_command",
+      order: 20,
+      condition: "always",
       commandName: form.commandName,
       arguments: parsed,
-      spokenResponse: form.spokenResponse || null,
-      priority: Number(form.priority) || 0,
-      cooldownSeconds: Number(form.cooldownSeconds) || 0,
-      enabled: form.enabled,
-    };
+      messageText: form.messageText,
+      mediaId: form.mediaId,
+    });
+    return actions;
+  }
+
+  async function save() {
+    let parsed: Record<string, unknown> = {};
+    if (!careLibrary) {
+      try {
+        parsed = JSON.parse(form.arguments || "{}");
+      } catch {
+        setError("Arguments must be valid JSON.");
+        return;
+      }
+      if (MESSAGE_COMMANDS.has(form.commandName)) parsed = { ...parsed, v: parsed.v ?? 1, text: form.messageText };
+      if (MEDIA_COMMANDS.has(form.commandName)) parsed = { ...parsed, v: parsed.v ?? 1, mediaId: form.mediaId };
+    }
+    const body = careLibrary
+      ? {
+          name: form.name,
+          description: form.description || null,
+          phrases: form.phrases.split("\n").map((p) => p.trim()).filter(Boolean),
+          matchingMethod: form.matchingMethod,
+          spokenResponse: form.spokenResponse || null,
+          priority: Number(form.priority) || 0,
+          cooldownSeconds: Number(form.cooldownSeconds) || 0,
+          enabled: form.enabled,
+          actions: careActions(),
+        }
+      : {
+          name: form.name,
+          description: form.description || null,
+          phrases: form.phrases.split("\n").map((p) => p.trim()).filter(Boolean),
+          matchingMethod: form.matchingMethod,
+          integration: "revel",
+          commandName: form.commandName,
+          arguments: parsed,
+          messageText: form.messageText,
+          mediaId: form.mediaId,
+          spokenResponse: form.spokenResponse || null,
+          priority: Number(form.priority) || 0,
+          cooldownSeconds: Number(form.cooldownSeconds) || 0,
+          enabled: form.enabled,
+          actions: deviceActions(parsed),
+        };
     try {
       if (editing) await apiPut(`/trigger-libraries/${id}/triggers/${editing.id}`, body);
       else await apiPost(`/trigger-libraries/${id}/triggers`, body);
@@ -167,11 +292,12 @@ function LibraryView() {
       return;
     }
     try {
-      const result = await apiPost<{ matched: boolean; matchingMethod?: string; command?: string; apiAccepted?: boolean; playerExecuted?: boolean | null; reason?: string }>(
+      const result = await apiPost<{ matched: boolean; matchingMethod?: string; command?: string; apiAccepted?: boolean; playerExecuted?: boolean | null; reason?: string; actions?: Array<{ type: string; status: string }> }>(
         `/agent/${testAgent}/triggers/test`,
         { utterance: testUtterance, agentId: testAgent, dryRun: true },
       );
-      setTestResult(`Match: ${result.matched ? "yes" : "no"} · Method: ${result.matchingMethod || "—"} · Command: ${result.command || "—"} · API accepted: ${String(result.apiAccepted)} · Player executed: ${String(result.playerExecuted)} · ${result.reason || ""}`);
+      const actions = (result.actions || []).map((action) => `${action.type}:${action.status}`).join(", ");
+      setTestResult(`Match: ${result.matched ? "yes" : "no"} · Method: ${result.matchingMethod || "—"} · Command: ${result.command || "—"} · API accepted: ${String(result.apiAccepted)} · Player executed: ${String(result.playerExecuted)} · ${result.reason || ""}${actions ? ` · Actions: ${actions}` : ""}`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Test failed.");
     }
@@ -182,7 +308,9 @@ function LibraryView() {
       <PageHeader
         kicker="Library"
         title={library?.name || "Trigger library"}
-        subtitle="Master triggers stay in this library. Assign keeps a live association. Copy makes independent agent-owned triggers."
+        subtitle={careLibrary
+          ? "Care & Wellness triggers use phrases and structured actions. Bind or copy does not grant extra portal access."
+          : "Master triggers stay in this library. Assign keeps a live association. Copy makes independent agent-owned triggers."}
         actions={<Link href="/triggers" className="btn-ghost text-[12px]">← Triggers</Link>}
       />
       <section className="px-8 md:px-12 py-8 space-y-6">
@@ -194,6 +322,9 @@ function LibraryView() {
           <>
             <div className="card p-5">
               <div className="text-[12px] uppercase tracking-[0.12em] text-slate-muted">Assigned agents</div>
+              <p className="mt-2 text-[13px] text-slate-muted">
+                {library.libraryType === "care_wellness" ? "Care & Wellness" : "Device Interaction"}
+              </p>
               {library.assignedAgents.length === 0 ? (
                 <p className="mt-2 text-[13px] text-slate-muted">No agents use this library yet. Assign it from the agent Triggers section.</p>
               ) : (
@@ -220,7 +351,7 @@ function LibraryView() {
                     <li key={item.id} className="px-5 py-3 flex items-center justify-between gap-3">
                       <button type="button" className="text-left" onClick={() => openEdit(item)}>
                         <div className="text-slate-deep">{item.name}</div>
-                        <div className="text-[12px] text-slate-muted">{item.phrases.join(" · ")} · {item.commandName}</div>
+                        <div className="text-[12px] text-slate-muted">{item.phrases.join(" · ")} · {careLibrary ? "Care & Wellness" : item.commandName}</div>
                       </button>
                       <button type="button" className="btn-ghost" onClick={() => void apiDelete(`/trigger-libraries/${id}/triggers/${item.id}`).then(reload)} aria-label={`Delete ${item.name}`}>
                         <Trash2 size={14} />
@@ -249,10 +380,58 @@ function LibraryView() {
           <select className="input" value={form.matchingMethod} onChange={(e) => setForm({ ...form, matchingMethod: e.target.value })}>
             {(meta?.matchingMethods || ["exact", "keyword", "ai_intent"]).map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
-          <select className="input" value={form.commandName} onChange={(e) => changeCommand(e.target.value)} aria-label="Command">
-            {(meta?.commands || []).map((item) => <option key={item} value={item}>{item}</option>)}
-          </select>
-          <textarea className="input min-h-20 font-mono text-[12px]" value={form.arguments} onChange={(e) => setForm({ ...form, arguments: e.target.value })} aria-label="Arguments JSON" />
+          {careLibrary ? (
+            <>
+              <label className="flex items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={form.runAssessment} onChange={(e) => setForm({ ...form, runAssessment: e.target.checked })} />
+                Run Care & Wellness assessment
+              </label>
+              <label className="flex items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={form.portalLookup} onChange={(e) => setForm({ ...form, portalLookup: e.target.checked })} />
+                Look up portal information
+              </label>
+              {form.portalLookup && (
+                <>
+                  <input className="input" placeholder="Knowledge base ids already assigned to the client" value={form.knowledgeBaseIds} onChange={(e) => setForm({ ...form, knowledgeBaseIds: e.target.value })} aria-label="Knowledge base ids" />
+                  <input className="input" placeholder="Optional retrieval question" value={form.portalQuestion} onChange={(e) => setForm({ ...form, portalQuestion: e.target.value })} />
+                </>
+              )}
+              <label className="flex items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={form.notifyCaregiver} onChange={(e) => setForm({ ...form, notifyCaregiver: e.target.checked })} />
+                Configure caregiver notification
+              </label>
+              {form.notifyCaregiver && (
+                <>
+                  <input className="input" placeholder="Notification message" value={form.notifyMessage} onChange={(e) => setForm({ ...form, notifyMessage: e.target.value })} aria-label="Notification message" />
+                  <select className="input" value={form.severity} onChange={(e) => setForm({ ...form, severity: e.target.value })} aria-label="Notification severity">
+                    {["low", "moderate", "elevated", "urgent"].map((item) => <option key={item} value={item}>{item}</option>)}
+                  </select>
+                  <select className="input" value={form.minSeverity} onChange={(e) => setForm({ ...form, minSeverity: e.target.value })} aria-label="Minimum severity to notify">
+                    {["low", "moderate", "elevated", "urgent"].map((item) => <option key={item} value={item}>{item}</option>)}
+                  </select>
+                  <p className="text-[12px] text-slate-muted">Notification waits until the assessment finishes. Delivery stays simulated.</p>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <select className="input" value={form.commandName} onChange={(e) => changeCommand(e.target.value)} aria-label="Command">
+                {(meta?.commands || []).map((item) => <option key={item} value={item}>{item}</option>)}
+              </select>
+              {MESSAGE_COMMANDS.has(form.commandName) && (
+                <input className="input" placeholder="Message text" value={form.messageText} onChange={(e) => setForm({ ...form, messageText: e.target.value })} aria-label="Message text" />
+              )}
+              {MEDIA_COMMANDS.has(form.commandName) && (
+                <input className="input" placeholder="Media id" value={form.mediaId} onChange={(e) => setForm({ ...form, mediaId: e.target.value })} aria-label="Media id" />
+              )}
+              <button type="button" className="btn-ghost text-[12px]" onClick={() => setForm({ ...form, showAdvanced: !form.showAdvanced })}>
+                {form.showAdvanced ? "Hide advanced JSON" : "Advanced JSON"}
+              </button>
+              {form.showAdvanced && (
+                <textarea className="input min-h-20 font-mono text-[12px]" value={form.arguments} onChange={(e) => setForm({ ...form, arguments: e.target.value })} aria-label="Arguments JSON" />
+              )}
+            </>
+          )}
           <input className="input" placeholder="Optional spoken response" value={form.spokenResponse} onChange={(e) => setForm({ ...form, spokenResponse: e.target.value })} />
           <div className="flex justify-end gap-2">
             <button type="button" className="btn-secondary" onClick={() => setEditorOpen(false)}>Cancel</button>
