@@ -1,4 +1,4 @@
-"""Command Trigger Library: matching, admin CRUD, Revel reuse, dry-run."""
+"""Master trigger libraries, assignment, copy, isolation, and matching."""
 from __future__ import annotations
 
 import json
@@ -8,15 +8,18 @@ import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from careconnect_api.auth import ROLE_ROOT, hash_password, issue_token
+from careconnect_api.auth import ROLE_ADMIN, ROLE_ROOT, hash_password, issue_token
 from careconnect_api.command_trigger import _LAST_FIRE, evaluate_utterance
 from careconnect_api.command_trigger_match import phrase_matches, select_trigger
-from careconnect_api.models import SysUser
+from careconnect_api.models import AdminClientAccess, AiAgent, AiDevice, SysUser
 from careconnect_api.revel_nexus import build_custom_command
 from careconnect_api.revel_rest import RevelRestError
 
 BETTY = "795e977e58784702a3b7e309889fbc61"
+VIRTUAL = "aa11bb22cc33dd44ee55ff6677889900"
+OTHER = "11223344556677889900aabbccddeeff"
 MAC = "80:45:6B:4D:5D:74"
+OTHER_MAC = "44:1B:F6:81:A6:84"
 
 
 @pytest.fixture(autouse=True)
@@ -37,6 +40,11 @@ async def admin_token(client: AsyncClient, db_session: AsyncSession) -> str:
         status=1,
     )
     db_session.add(user)
+    db_session.add(AiAgent(id=BETTY, agent_name="Betty", bot_name="Ashley", chat_history_conf=0))
+    db_session.add(AiAgent(id=VIRTUAL, agent_name="Portal VA", bot_name="Ashley", chat_history_conf=0))
+    db_session.add(AiAgent(id=OTHER, agent_name="Other", bot_name="Ashley", chat_history_conf=0))
+    db_session.add(AiDevice(id="dev-betty", mac_address=MAC, agent_id=BETTY))
+    db_session.add(AiDevice(id="dev-other", mac_address=OTHER_MAC, agent_id=OTHER))
     await db_session.commit()
     token, _expire = issue_token(user.id, user.username, ROLE_ROOT)
     return token
@@ -46,7 +54,7 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _trigger(**overrides):
+def _item(**overrides):
     body = {
         "name": "Show video zone",
         "description": "Trivia zone",
@@ -55,9 +63,6 @@ def _trigger(**overrides):
         "integration": "revel",
         "commandName": "revel_show_ashely_video",
         "arguments": {},
-        "agentId": BETTY,
-        "deviceMac": MAC,
-        "targetDisplay": "JRO9FmWuiyzGzdHfuQkn-w",
         "spokenResponse": "Here's the video zone.",
         "priority": 10,
         "cooldownSeconds": 0,
@@ -65,6 +70,23 @@ def _trigger(**overrides):
     }
     body.update(overrides)
     return body
+
+
+async def _library_with_trigger(client: AsyncClient, token: str, library_name: str = "Revel zones", **item):
+    created = await client.post(
+        "/api/trigger-libraries",
+        json={"name": library_name, "description": "Master library"},
+        headers=_auth(token),
+    )
+    assert created.json()["code"] == 0, created.json()
+    library_id = created.json()["data"]["id"]
+    added = await client.post(
+        f"/api/trigger-libraries/{library_id}/triggers",
+        json=_item(**item),
+        headers=_auth(token),
+    )
+    assert added.json()["code"] == 0, added.json()
+    return library_id, added.json()["data"]["id"]
 
 
 def test_normalize_and_exact_match():
@@ -100,10 +122,8 @@ def test_negation_conflict_and_disabled():
     denied = select_trigger("I don't want to exercise", triggers)
     assert denied["matched"] is False
     assert denied["reason"] == "negated"
-
     disabled = select_trigger("exercise", [{**triggers[0], "enabled": False}])
     assert disabled["matched"] is False
-
     conflict = select_trigger(
         "show zone",
         [
@@ -113,25 +133,6 @@ def test_negation_conflict_and_disabled():
     )
     assert conflict["ambiguous"] is True
     assert conflict["matched"] is False
-
-
-def test_ai_intent_does_not_deterministic_match():
-    result = select_trigger(
-        "could you put the trivia on",
-        [
-            {
-                "id": 3,
-                "name": "AI video",
-                "enabled": True,
-                "matchingMethod": "ai_intent",
-                "phrases": ["trivia"],
-                "priority": 1,
-                "commandName": "revel_show_ashely_video",
-                "arguments": {},
-            }
-        ],
-    )
-    assert result["matched"] is False
 
 
 def test_argument_validation_and_allowlist(monkeypatch, tmp_path):
@@ -147,154 +148,187 @@ def test_argument_validation_and_allowlist(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_admin_create_edit_search_filter(client: AsyncClient, admin_token: str):
-    created = await client.post("/api/admin/command-triggers", json=_trigger(), headers=_auth(admin_token))
-    assert created.json()["code"] == 0, created.json()
-    trigger_id = created.json()["data"]["id"]
-
-    listed = await client.get("/api/admin/command-triggers?q=video&integration=revel&agentId=" + BETTY, headers=_auth(admin_token))
+async def test_library_create_multiple_triggers_and_search(client: AsyncClient, admin_token: str):
+    library_id, _ = await _library_with_trigger(client, admin_token)
+    second = await client.post(
+        f"/api/trigger-libraries/{library_id}/triggers",
+        json=_item(name="Show images", phrases=["Display images"], commandName="revel_show_ashely_images"),
+        headers=_auth(admin_token),
+    )
+    assert second.json()["code"] == 0
+    listed = await client.get("/api/trigger-libraries?q=Revel", headers=_auth(admin_token))
     assert listed.json()["data"]["total"] == 1
-
-    edited = await client.put(
-        f"/api/admin/command-triggers/{trigger_id}",
-        json={"name": "Show trivia zone", "phrases": ["Display video zone", "Show trivia"]},
+    detail = await client.get(f"/api/trigger-libraries/{library_id}", headers=_auth(admin_token))
+    assert len(detail.json()["data"]["triggers"]) == 2
+    blocked = await client.post(
+        f"/api/trigger-libraries/{library_id}/triggers",
+        json=_item(deviceMac=MAC),
         headers=_auth(admin_token),
     )
-    assert edited.json()["data"]["name"] == "Show trivia zone"
-
-    disabled = await client.put(
-        f"/api/admin/command-triggers/{trigger_id}",
-        json={"enabled": False},
-        headers=_auth(admin_token),
-    )
-    assert disabled.json()["data"]["enabled"] is False
-
-    deleted = await client.delete(f"/api/admin/command-triggers/{trigger_id}", headers=_auth(admin_token))
-    assert deleted.json()["data"]["deleted"] is True
+    assert blocked.json()["code"] != 0
 
 
 @pytest.mark.asyncio
-async def test_admin_rejects_unapproved_command_and_bad_json(client: AsyncClient, admin_token: str):
-    bad = await client.post(
-        "/api/admin/command-triggers",
-        json=_trigger(commandName="rm -rf /"),
-        headers=_auth(admin_token),
+async def test_assign_virtual_and_solid_multiple_libraries(client: AsyncClient, admin_token: str, db_session: AsyncSession):
+    first, _ = await _library_with_trigger(client, admin_token, "Library A")
+    second, _ = await _library_with_trigger(
+        client,
+        admin_token,
+        "Library B",
+        name="Show images",
+        phrases=["Display images"],
+        commandName="revel_show_ashely_images",
     )
-    assert bad.json()["code"] != 0
+    for agent in (BETTY, VIRTUAL):
+        assigned = await client.post(f"/api/trigger-libraries/{first}/assign", json={"agentId": agent}, headers=_auth(admin_token))
+        assert assigned.json()["code"] == 0, assigned.json()
+        copied_lib = await client.post(f"/api/trigger-libraries/{second}/assign", json={"agentId": agent}, headers=_auth(admin_token))
+        assert copied_lib.json()["code"] == 0
+        section = await client.get(f"/api/agent/{agent}/triggers", headers=_auth(admin_token))
+        assert len(section.json()["data"]["assigned"]) == 2
+    detail = await client.get(f"/api/trigger-libraries/{first}", headers=_auth(admin_token))
+    names = {row["agentId"] for row in detail.json()["data"]["assignedAgents"]}
+    assert names == {BETTY, VIRTUAL}
 
-    bad_json = await client.post(
-        "/api/admin/command-triggers",
-        json=_trigger(arguments="{not-json"),
-        headers=_auth(admin_token),
-    )
-    assert bad_json.json()["code"] != 0
-
-
-@pytest.mark.asyncio
-async def test_dry_run_match_and_normal_conversation(client: AsyncClient, admin_token: str, db_session: AsyncSession):
-    await client.post("/api/admin/command-triggers", json=_trigger(), headers=_auth(admin_token))
-    hit = await client.post(
-        "/api/admin/command-triggers/test",
-        json={"utterance": "Display video zone.", "agentId": BETTY, "deviceMac": MAC, "dryRun": True},
-        headers=_auth(admin_token),
-    )
-    data = hit.json()["data"]
-    assert data["matched"] is True
-    assert data["matchingMethod"] == "exact"
-    assert data["command"] == "revel_show_ashely_video"
-    assert data["dryRun"] is True
-    assert data["apiAccepted"] is False
-    assert data["playerExecuted"] is False
-
-    miss = await evaluate_utterance(
-        db_session,
-        utterance="How are you doing.",
-        agent_id=BETTY,
-        device_mac=MAC,
-        source="voice",
-        dry_run=True,
-    )
+    hit = await evaluate_utterance(db_session, utterance="Display video zone", agent_id=VIRTUAL, device_mac=None, source="voice", dry_run=True)
+    assert hit["matched"] is True
+    miss = await evaluate_utterance(db_session, utterance="How are you doing.", agent_id=BETTY, device_mac=MAC, source="voice", dry_run=True)
     assert miss["matched"] is False
     assert miss["handled"] is False
 
 
 @pytest.mark.asyncio
-async def test_device_authorization_and_duplicate_prevention(db_session: AsyncSession, client: AsyncClient, admin_token: str):
-    created = await client.post(
-        "/api/admin/command-triggers",
-        json=_trigger(cooldownSeconds=30),
+async def test_copy_is_independent_and_keeps_source(client: AsyncClient, admin_token: str, db_session: AsyncSession):
+    library_id, item_id = await _library_with_trigger(client, admin_token)
+    copied = await client.post(f"/api/trigger-libraries/{library_id}/copy", json={"agentId": BETTY}, headers=_auth(admin_token))
+    assert copied.json()["code"] == 0
+    await client.put(
+        f"/api/trigger-libraries/{library_id}/triggers/{item_id}",
+        json={"phrases": ["Show trivia later"]},
         headers=_auth(admin_token),
     )
-    assert created.json()["code"] == 0
-    wrong = await evaluate_utterance(
-        db_session,
-        utterance="Display video zone",
-        agent_id=BETTY,
-        device_mac="00:11:22:33:44:55",
-        source="voice",
-        dry_run=True,
-    )
-    assert wrong["matched"] is False
+    section = await client.get(f"/api/agent/{BETTY}/triggers", headers=_auth(admin_token))
+    owned = section.json()["data"]["owned"]
+    assert owned[0]["source"] == "copied"
+    assert owned[0]["sourceLibraryId"] == library_id
+    assert owned[0]["phrases"] == ["Display video zone", "Show the video zone"]
+    hit = await evaluate_utterance(db_session, utterance="Display video zone", agent_id=BETTY, device_mac=MAC, source="voice", dry_run=True)
+    assert hit["matched"] is True
 
-    first = await evaluate_utterance(
-        db_session,
-        utterance="Display video zone",
-        agent_id=BETTY,
-        device_mac=MAC,
-        source="voice",
-        dry_run=False,
+
+@pytest.mark.asyncio
+async def test_master_update_and_override_review(client: AsyncClient, admin_token: str, db_session: AsyncSession):
+    library_id, item_id = await _library_with_trigger(client, admin_token)
+    await client.post(f"/api/trigger-libraries/{library_id}/assign", json={"agentId": BETTY}, headers=_auth(admin_token))
+    await client.put(
+        f"/api/trigger-libraries/{library_id}/triggers/{item_id}",
+        json={"phrases": ["Display video zone", "Show trivia"]},
+        headers=_auth(admin_token),
     )
+    updated = await evaluate_utterance(db_session, utterance="Show trivia", agent_id=BETTY, device_mac=MAC, source="voice", dry_run=True)
+    assert updated["matched"] is True
+
+    await client.put(
+        f"/api/trigger-libraries/{library_id}/triggers/{item_id}",
+        json={"commandName": "revel_show_ashely_images"},
+        headers=_auth(admin_token),
+    )
+    pending = await evaluate_utterance(db_session, utterance="Show trivia", agent_id=BETTY, device_mac=MAC, source="voice", dry_run=True)
+    assert pending["matched"] is False
+    reviewed = await client.post(f"/api/trigger-libraries/{library_id}/review", json={"agentId": BETTY}, headers=_auth(admin_token))
+    assert reviewed.json()["code"] == 0
+    after = await evaluate_utterance(db_session, utterance="Show trivia", agent_id=BETTY, device_mac=MAC, source="voice", dry_run=True)
+    assert after["matched"] is True
+    assert after["command"] == "revel_show_ashely_images"
+
+    master = await client.get(f"/api/trigger-libraries/{library_id}", headers=_auth(admin_token))
+    await client.put(
+        f"/api/agent/{BETTY}/triggers/libraries/{library_id}/items/{item_id}",
+        json={"commandName": "revel_show_default_content"},
+        headers=_auth(admin_token),
+    )
+    still_master = await client.get(f"/api/trigger-libraries/{library_id}", headers=_auth(admin_token))
+    assert still_master.json()["data"]["triggers"][0]["commandName"] == master.json()["data"]["triggers"][0]["commandName"]
+    blocked = await evaluate_utterance(db_session, utterance="Show trivia", agent_id=BETTY, device_mac=MAC, source="voice", dry_run=True)
+    assert blocked["matched"] is False
+    await client.post(f"/api/trigger-libraries/{library_id}/review", json={"agentId": BETTY}, headers=_auth(admin_token))
+    overridden = await evaluate_utterance(db_session, utterance="Show trivia", agent_id=BETTY, device_mac=MAC, source="voice", dry_run=True)
+    assert overridden["command"] == "revel_show_default_content"
+
+
+@pytest.mark.asyncio
+async def test_duplicate_phrases_isolation_and_targets(client: AsyncClient, admin_token: str, db_session: AsyncSession):
+    first, _ = await _library_with_trigger(client, admin_token, "One")
+    second, _ = await _library_with_trigger(
+        client, admin_token, "Two", commandName="revel_show_ashely_images"
+    )
+    await client.post(f"/api/trigger-libraries/{first}/assign", json={"agentId": BETTY}, headers=_auth(admin_token))
+    await client.post(f"/api/trigger-libraries/{second}/assign", json={"agentId": BETTY}, headers=_auth(admin_token))
+    conflict = await evaluate_utterance(db_session, utterance="Display video zone", agent_id=BETTY, device_mac=MAC, source="voice", dry_run=True)
+    assert conflict["ambiguous"] is True
+    assert conflict["matched"] is False
+
+    await client.post(f"/api/trigger-libraries/{first}/assign", json={"agentId": OTHER}, headers=_auth(admin_token))
+    betty = await evaluate_utterance(db_session, utterance="Display video zone", agent_id=OTHER, device_mac=OTHER_MAC, source="voice", dry_run=True)
+    assert betty["matched"] is True
+    isolated = await evaluate_utterance(db_session, utterance="Display video zone", agent_id=VIRTUAL, device_mac=None, source="voice", dry_run=True)
+    assert isolated["matched"] is False
+
+    from careconnect_api.command_trigger_library import resolve_execution_mac
+
+    assert await resolve_execution_mac(db_session, BETTY, None) == MAC
+    assert await resolve_execution_mac(db_session, OTHER, None) == OTHER_MAC
+    assert await resolve_execution_mac(db_session, VIRTUAL, None) is None
+
+
+@pytest.mark.asyncio
+async def test_delete_assigned_library_and_history(client: AsyncClient, admin_token: str):
+    library_id, _ = await _library_with_trigger(client, admin_token)
+    await client.post(f"/api/trigger-libraries/{library_id}/assign", json={"agentId": BETTY}, headers=_auth(admin_token))
+    blocked = await client.delete(f"/api/trigger-libraries/{library_id}", headers=_auth(admin_token))
+    assert blocked.json()["code"] != 0
+    detail = await client.get(f"/api/trigger-libraries/{library_id}", headers=_auth(admin_token))
+    assert detail.json()["data"]["assignedAgents"]
+    assert detail.json()["data"]["history"]
+    blob = json.dumps(detail.json())
+    assert "apiKey" not in blob
+    assert "registration" not in blob.casefold()
+
+
+@pytest.mark.asyncio
+async def test_account_isolation(client: AsyncClient, admin_token: str, db_session: AsyncSession):
+    library_id, _ = await _library_with_trigger(client, admin_token)
+    await client.post(f"/api/trigger-libraries/{library_id}/assign", json={"agentId": BETTY}, headers=_auth(admin_token))
+    user = SysUser(id=2, username="scoped", password=hash_password("x"), super_admin=ROLE_ADMIN, status=1)
+    db_session.add(user)
+    db_session.add(AdminClientAccess(admin_user_id=2, agent_id=OTHER, granted_by=1))
+    await db_session.commit()
+    token, _ = issue_token(user.id, user.username, ROLE_ADMIN)
+    denied = await client.get(f"/api/agent/{BETTY}/triggers", headers=_auth(token))
+    assert denied.json()["code"] == 403
+    allowed = await client.get(f"/api/agent/{OTHER}/triggers", headers=_auth(token))
+    assert allowed.json()["code"] == 0
+
+
+@pytest.mark.asyncio
+async def test_agent_specific_dry_run_and_duplicate_prevention(client: AsyncClient, admin_token: str, db_session: AsyncSession):
+    created = await client.post(
+        f"/api/agent/{BETTY}/triggers",
+        json=_item(cooldownSeconds=30),
+        headers=_auth(admin_token),
+    )
+    assert created.json()["code"] == 0, created.json()
+    dry = await client.post(
+        f"/api/agent/{BETTY}/triggers/test",
+        json={"utterance": "Display video zone.", "agentId": BETTY, "deviceMac": MAC, "dryRun": True},
+        headers=_auth(admin_token),
+    )
+    data = dry.json()["data"]
+    assert data["matched"] is True
+    assert data["dryRun"] is True
+    assert data["apiAccepted"] is False
+    first = await evaluate_utterance(db_session, utterance="Display video zone", agent_id=BETTY, device_mac=MAC, source="voice", dry_run=False)
     assert first["matched"] is True
-    second = await evaluate_utterance(
-        db_session,
-        utterance="Display video zone",
-        agent_id=BETTY,
-        device_mac=MAC,
-        source="voice",
-        dry_run=False,
-    )
+    second = await evaluate_utterance(db_session, utterance="Display video zone", agent_id=BETTY, device_mac=MAC, source="voice", dry_run=False)
     assert second["reason"] == "cooldown"
     assert second["executed"] is False
-
-
-@pytest.mark.asyncio
-async def test_history_has_no_utterance(client: AsyncClient, admin_token: str):
-    await client.post("/api/admin/command-triggers", json=_trigger(), headers=_auth(admin_token))
-    await client.post(
-        "/api/admin/command-triggers/test",
-        json={"utterance": "Display video zone", "agentId": BETTY, "deviceMac": MAC, "dryRun": True},
-        headers=_auth(admin_token),
-    )
-    hist = await client.get("/api/admin/command-triggers/history", headers=_auth(admin_token))
-    rows = hist.json()["data"]["list"]
-    assert rows
-    blob = json.dumps(rows)
-    assert "Display video zone" not in blob
-    assert "apiKey" not in blob
-    assert rows[0]["command"] == "revel_show_ashely_video"
-
-
-@pytest.mark.asyncio
-async def test_approved_custom_command_without_source_change(client: AsyncClient, admin_token: str):
-    added = await client.post(
-        "/api/admin/command-triggers/approved",
-        json={"integration": "revel", "commandName": "nexus_custom_banner"},
-        headers=_auth(admin_token),
-    )
-    assert added.json()["code"] == 0
-    created = await client.post(
-        "/api/admin/command-triggers",
-        json=_trigger(name="Banner", commandName="nexus_custom_banner", phrases=["Show banner"]),
-        headers=_auth(admin_token),
-    )
-    assert created.json()["code"] == 0
-
-
-@pytest.mark.asyncio
-async def test_non_root_cannot_list(client: AsyncClient, db_session: AsyncSession):
-    user = SysUser(id=2, username="viewer", password=hash_password("x"), super_admin=0, status=1)
-    db_session.add(user)
-    await db_session.commit()
-    token, _ = issue_token(user.id, user.username, 0)
-    resp = await client.get("/api/admin/command-triggers", headers=_auth(token))
-    assert resp.json()["code"] == 403

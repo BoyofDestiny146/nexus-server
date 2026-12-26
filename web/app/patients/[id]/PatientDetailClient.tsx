@@ -53,6 +53,7 @@ import { AssessmentEngineRail } from "@/components/assessment/AssessmentEngineRa
 import { AskSamDiscussions } from "@/components/AskSamDiscussions";
 import { SamTurnList } from "@/components/SamTurnList";
 import { VirtualAgentBindings } from "@/components/VirtualAgentBindings";
+import { AgentTriggersPanel } from "@/components/AgentTriggersPanel";
 import {
   SAM_CENTER_SELECT_PROMPT,
   SAM_DISCUSSION_AGENT_LABEL,
@@ -532,6 +533,10 @@ function PatientDetailView({ id }: { id: string }) {
                   }
                 }}
               />
+            </div>
+            <div>
+              <SectionLabel>Triggers</SectionLabel>
+              <AgentTriggersPanel agentId={id} />
             </div>
             <div>
               <SectionLabel>Agents</SectionLabel>

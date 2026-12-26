@@ -25,6 +25,7 @@ const MAIN_NAV = [
   { href: "/devices", label: "Solid Agents", icon: Cpu },
   { href: "/personalities", label: "Agent Personality", icon: Sparkles },
   { href: "/knowledge", label: "Knowledge", icon: BookOpen },
+  { href: "/triggers", label: "Triggers", icon: Zap },
   { href: "/health", label: "System Status", icon: HeartPulse },
 ];
 
@@ -80,7 +81,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const onUnassigned = isUnassignedClientsView(pathname, orgFilter);
   const onAdminUsers = pathname === "/admins" || pathname.startsWith("/administration/users");
   const onAdminOrgs = pathname === "/organizations" || pathname.startsWith("/administration/organizations");
-  const onCommandTriggers = pathname === "/command-triggers" || pathname.startsWith("/command-triggers/");
 
   useEffect(() => {
     if (onClients) setClientsOpen(true);
@@ -188,9 +188,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </li>
                 <li>
                   <NavLink href="/organizations" label="Organizations" icon={Building2} nested active={onAdminOrgs} />
-                </li>
-                <li>
-                  <NavLink href="/command-triggers" label="Command Triggers" icon={Zap} nested active={onCommandTriggers} />
                 </li>
               </ul>
             </div>

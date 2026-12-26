@@ -851,3 +851,195 @@ class CcCommandTriggerHistory(Base):
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     agent_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     device_mac: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class CcTriggerLibrary(Base):
+    """Master trigger library. Does not execute independently."""
+
+    __tablename__ = "cc_trigger_library"
+    __table_args__ = (
+        Index("idx_cc_trigger_library_enabled", "enabled"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    enabled: Mapped[int] = mapped_column(SmallInteger, default=1)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CcTriggerLibraryItem(Base):
+    """One trigger inside a master library. No device credentials or MAC."""
+
+    __tablename__ = "cc_trigger_library_item"
+    __table_args__ = (
+        Index("idx_cc_trigger_library_item_library", "library_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    library_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    phrases_json: Mapped[str] = mapped_column(Text, nullable=False)
+    matching_method: Mapped[str] = mapped_column(String(16), nullable=False)
+    integration: Mapped[str] = mapped_column(String(32), nullable=False)
+    command_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    arguments_json: Mapped[str] = mapped_column(Text, nullable=False)
+    spoken_response: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    priority: Mapped[int] = mapped_column(Integer, default=0)
+    cooldown_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[int] = mapped_column(SmallInteger, default=1)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CcTriggerLibraryRevision(Base):
+    """Immutable library snapshot. No credentials."""
+
+    __tablename__ = "cc_trigger_library_revision"
+    __table_args__ = (
+        Index("idx_cc_trigger_library_revision", "library_id", "revision"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    library_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), nullable=False
+    )
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    snapshot_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+
+
+class CcAgentTrigger(Base):
+    """Copied or agent-specific trigger owned by one agent."""
+
+    __tablename__ = "cc_agent_trigger"
+    __table_args__ = (
+        Index("idx_cc_agent_trigger_agent", "agent_id"),
+        Index("idx_cc_agent_trigger_library", "source_library_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    agent_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    source_library_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), nullable=True
+    )
+    source_item_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    phrases_json: Mapped[str] = mapped_column(Text, nullable=False)
+    matching_method: Mapped[str] = mapped_column(String(16), nullable=False)
+    integration: Mapped[str] = mapped_column(String(32), nullable=False)
+    command_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    arguments_json: Mapped[str] = mapped_column(Text, nullable=False)
+    spoken_response: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    priority: Mapped[int] = mapped_column(Integer, default=0)
+    cooldown_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[int] = mapped_column(SmallInteger, default=1)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CcTriggerAssignment(Base):
+    """Maintained association from a master library to one agent."""
+
+    __tablename__ = "cc_trigger_assignment"
+    __table_args__ = (
+        UniqueConstraint("library_id", "agent_id", name="uq_cc_trigger_assignment"),
+        Index("idx_cc_trigger_assignment_agent", "agent_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    library_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), nullable=False
+    )
+    agent_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    enabled: Mapped[int] = mapped_column(SmallInteger, default=1)
+    assigned_revision: Mapped[int] = mapped_column(Integer, default=1)
+    pending_review: Mapped[int] = mapped_column(SmallInteger, default=0)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CcTriggerOverride(Base):
+    """Agent override of an assigned library item. Does not change the master."""
+
+    __tablename__ = "cc_trigger_override"
+    __table_args__ = (
+        UniqueConstraint("assignment_id", "library_item_id", name="uq_cc_trigger_override"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    assignment_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), nullable=False
+    )
+    library_item_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), nullable=False
+    )
+    enabled: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    command_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    arguments_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    phrases_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    spoken_response: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    priority: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pending_review: Mapped[int] = mapped_column(SmallInteger, default=0)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CcTriggerAssignmentHistory(Base):
+    """Assignment and library change history. No credentials."""
+
+    __tablename__ = "cc_trigger_assignment_history"
+    __table_args__ = (
+        Index("idx_cc_trigger_assignment_history_library", "library_id"),
+        Index("idx_cc_trigger_assignment_history_agent", "agent_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    library_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), nullable=True
+    )
+    agent_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    detail_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+

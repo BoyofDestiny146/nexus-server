@@ -8,6 +8,7 @@ import type { AgentDetail, AgentPersonality, KnowledgeBaseList, Organization } f
 import { AppShell, PageHeader } from "@/components/AppShell";
 import { RequireAuth } from "@/components/RequireAuth";
 import { EmptyState } from "@/components/EmptyState";
+import { AgentTriggersPanel } from "@/components/AgentTriggersPanel";
 import {
   AUTHENTICATION_STATUS,
   INTEGRATION_PRODUCT,
@@ -452,6 +453,10 @@ function ControlView() {
                   Open knowledge management
                 </Link>
               </div>
+            </Section>
+
+            <Section kicker="Triggers">
+              <AgentTriggersPanel agentId={model.id} />
             </Section>
 
             <Section kicker="Personality">

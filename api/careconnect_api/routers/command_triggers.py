@@ -1,4 +1,4 @@
-"""Admin Command Trigger Library and internal voice evaluation."""
+"""Master trigger libraries, agent assignment, and internal evaluation."""
 from __future__ import annotations
 
 from typing import Any
@@ -7,24 +7,56 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import CurrentUser, require_root
+from ..auth import CurrentUser, get_current_user, require_root
 from ..command_trigger import (
     add_approved_command,
     approved_commands,
-    create_trigger,
-    delete_trigger,
     evaluate_utterance,
     list_history,
-    list_triggers,
-    public_trigger,
-    get_trigger,
-    update_trigger,
+)
+from ..command_trigger_library import (
+    agent_trigger_section,
+    assign_library,
+    copy_library,
+    create_agent_trigger,
+    create_library,
+    create_library_item,
+    delete_agent_trigger,
+    delete_library,
+    delete_library_item,
+    duplicate_library,
+    library_detail,
+    list_libraries,
+    review_assignment,
+    save_override,
+    set_assignment_enabled,
+    unassign_library,
+    update_agent_trigger,
+    update_library,
+    update_library_item,
 )
 from ..db import get_db
 from ..envelope import APIException
+from ..rbac import assert_can_access_agent
 from .internal import require_internal_token
 
 router = APIRouter(tags=["command-triggers"])
+
+
+class LibraryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    enabled: bool = True
+
+
+class LibraryPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    enabled: bool | None = None
 
 
 class TriggerIn(BaseModel):
@@ -37,13 +69,13 @@ class TriggerIn(BaseModel):
     integration: str = Field(default="revel", max_length=32)
     commandName: str = Field(min_length=1, max_length=64)
     arguments: dict[str, Any] | str | None = None
-    agentId: str = Field(min_length=1, max_length=32)
-    deviceMac: str | None = Field(default=None, max_length=32)
-    targetDisplay: str | None = Field(default=None, max_length=64)
     spokenResponse: str | None = Field(default=None, max_length=240)
     priority: int = 0
     cooldownSeconds: int = Field(default=0, ge=0, le=86400)
     enabled: bool = True
+    deviceMac: str | None = None
+    targetDisplay: str | None = None
+    agentId: str | None = None
 
 
 class TriggerPatch(BaseModel):
@@ -56,13 +88,16 @@ class TriggerPatch(BaseModel):
     integration: str | None = Field(default=None, max_length=32)
     commandName: str | None = Field(default=None, max_length=64)
     arguments: dict[str, Any] | str | None = None
-    agentId: str | None = Field(default=None, max_length=32)
-    deviceMac: str | None = Field(default=None, max_length=32)
-    targetDisplay: str | None = Field(default=None, max_length=64)
     spokenResponse: str | None = Field(default=None, max_length=240)
     priority: int | None = None
     cooldownSeconds: int | None = Field(default=None, ge=0, le=86400)
     enabled: bool | None = None
+
+
+class AssignIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agentId: str = Field(min_length=1, max_length=32)
 
 
 class TestIn(BaseModel):
@@ -72,7 +107,6 @@ class TestIn(BaseModel):
     agentId: str = Field(min_length=1, max_length=32)
     deviceMac: str | None = Field(default=None, max_length=32)
     dryRun: bool = True
-    triggerId: int | None = None
 
 
 class ApproveIn(BaseModel):
@@ -90,29 +124,25 @@ class VoiceIn(BaseModel):
     deviceMac: str | None = Field(default=None, max_length=32)
 
 
+class EnabledIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
 def _bad(exc: Exception) -> APIException:
     return APIException(400, str(exc))
 
 
-@router.get("/admin/command-triggers", response_model=None)
-async def admin_list_triggers(
-    q: str | None = Query(default=None),
-    integration: str | None = Query(default=None),
-    agentId: str | None = Query(default=None),
-    deviceMac: str | None = Query(default=None),
-    db: AsyncSession = Depends(get_db),
-    _user: CurrentUser = Depends(require_root),
-) -> dict[str, Any]:
-    items = await list_triggers(
-        db, query=q, integration=integration, agent_id=agentId, device_mac=deviceMac
-    )
-    return {"list": items, "total": len(items)}
+def _require_admin(user: CurrentUser) -> None:
+    if not user.is_admin:
+        raise APIException(403, "admin required")
 
 
-@router.get("/admin/command-triggers/meta", response_model=None)
-async def admin_trigger_meta(
+@router.get("/trigger-libraries/meta", response_model=None)
+async def library_meta(
     db: AsyncSession = Depends(get_db),
-    _user: CurrentUser = Depends(require_root),
+    _user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     return {
         "integrations": ["revel"],
@@ -122,49 +152,8 @@ async def admin_trigger_meta(
     }
 
 
-@router.post("/admin/command-triggers", response_model=None)
-async def admin_create_trigger(
-    payload: TriggerIn,
-    db: AsyncSession = Depends(get_db),
-    _user: CurrentUser = Depends(require_root),
-) -> dict[str, Any]:
-    try:
-        return await create_trigger(db, payload.model_dump())
-    except ValueError as exc:
-        raise _bad(exc) from exc
-
-
-@router.put("/admin/command-triggers/{trigger_id}", response_model=None)
-async def admin_update_trigger(
-    trigger_id: int,
-    payload: TriggerPatch,
-    db: AsyncSession = Depends(get_db),
-    _user: CurrentUser = Depends(require_root),
-) -> dict[str, Any]:
-    try:
-        data = {k: v for k, v in payload.model_dump().items() if v is not None}
-        return await update_trigger(db, trigger_id, data)
-    except KeyError as exc:
-        raise APIException(404, "trigger not found") from exc
-    except ValueError as exc:
-        raise _bad(exc) from exc
-
-
-@router.delete("/admin/command-triggers/{trigger_id}", response_model=None)
-async def admin_delete_trigger(
-    trigger_id: int,
-    db: AsyncSession = Depends(get_db),
-    _user: CurrentUser = Depends(require_root),
-) -> dict[str, Any]:
-    try:
-        await delete_trigger(db, trigger_id)
-    except KeyError as exc:
-        raise APIException(404, "trigger not found") from exc
-    return {"deleted": True, "id": trigger_id}
-
-
-@router.post("/admin/command-triggers/approved", response_model=None)
-async def admin_approve_command(
+@router.post("/trigger-libraries/approved", response_model=None)
+async def approve_command(
     payload: ApproveIn,
     db: AsyncSession = Depends(get_db),
     _user: CurrentUser = Depends(require_root),
@@ -175,41 +164,317 @@ async def admin_approve_command(
         raise _bad(exc) from exc
 
 
-@router.post("/admin/command-triggers/test", response_model=None)
-async def admin_test_trigger(
-    payload: TestIn,
-    db: AsyncSession = Depends(get_db),
-    _user: CurrentUser = Depends(require_root),
-) -> dict[str, Any]:
-    if payload.triggerId:
-        row = await get_trigger(db, payload.triggerId)
-        if row is None:
-            raise APIException(404, "trigger not found")
-        item = public_trigger(row)
-        payload_agent = item["agentId"]
-        payload_mac = payload.deviceMac or item.get("deviceMac")
-    else:
-        payload_agent = payload.agentId
-        payload_mac = payload.deviceMac
-    return await evaluate_utterance(
-        db,
-        utterance=payload.utterance,
-        agent_id=payload_agent,
-        device_mac=payload_mac,
-        source="admin_test",
-        dry_run=payload.dryRun,
-        execute=True,
-    )
-
-
-@router.get("/admin/command-triggers/history", response_model=None)
-async def admin_trigger_history(
+@router.get("/trigger-libraries/history/executions", response_model=None)
+async def trigger_history(
     limit: int = Query(default=50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     _user: CurrentUser = Depends(require_root),
 ) -> dict[str, Any]:
     items = await list_history(db, limit=limit)
     return {"list": items, "total": len(items)}
+
+
+@router.get("/trigger-libraries", response_model=None)
+async def list_trigger_libraries(
+    q: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    _user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    items = await list_libraries(db, query=q)
+    return {"list": items, "total": len(items)}
+
+
+@router.post("/trigger-libraries", response_model=None)
+async def create_trigger_library(
+    payload: LibraryIn,
+    db: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(require_root),
+) -> dict[str, Any]:
+    _ = user
+    try:
+        return await create_library(db, payload.model_dump())
+    except ValueError as exc:
+        raise _bad(exc) from exc
+
+
+@router.get("/trigger-libraries/{library_id}", response_model=None)
+async def get_trigger_library(
+    library_id: int,
+    db: AsyncSession = Depends(get_db),
+    _user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        return await library_detail(db, library_id)
+    except KeyError as exc:
+        raise APIException(404, "library not found") from exc
+
+
+@router.put("/trigger-libraries/{library_id}", response_model=None)
+async def update_trigger_library(
+    library_id: int,
+    payload: LibraryPatch,
+    db: AsyncSession = Depends(get_db),
+    _user: CurrentUser = Depends(require_root),
+) -> dict[str, Any]:
+    try:
+        data = {k: v for k, v in payload.model_dump().items() if v is not None}
+        return await update_library(db, library_id, data)
+    except KeyError as exc:
+        raise APIException(404, "library not found") from exc
+    except ValueError as exc:
+        raise _bad(exc) from exc
+
+
+@router.post("/trigger-libraries/{library_id}/duplicate", response_model=None)
+async def duplicate_trigger_library(
+    library_id: int,
+    db: AsyncSession = Depends(get_db),
+    _user: CurrentUser = Depends(require_root),
+) -> dict[str, Any]:
+    try:
+        return await duplicate_library(db, library_id)
+    except KeyError as exc:
+        raise APIException(404, "library not found") from exc
+
+
+@router.delete("/trigger-libraries/{library_id}", response_model=None)
+async def delete_trigger_library(
+    library_id: int,
+    confirm: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db),
+    _user: CurrentUser = Depends(require_root),
+) -> dict[str, Any]:
+    try:
+        return await delete_library(db, library_id, confirm=confirm)
+    except KeyError as exc:
+        raise APIException(404, "library not found") from exc
+    except ValueError as exc:
+        raise _bad(exc) from exc
+
+
+@router.post("/trigger-libraries/{library_id}/triggers", response_model=None)
+async def create_library_trigger(
+    library_id: int,
+    payload: TriggerIn,
+    db: AsyncSession = Depends(get_db),
+    _user: CurrentUser = Depends(require_root),
+) -> dict[str, Any]:
+    try:
+        return await create_library_item(db, library_id, payload.model_dump())
+    except KeyError as exc:
+        raise APIException(404, "library not found") from exc
+    except ValueError as exc:
+        raise _bad(exc) from exc
+
+
+@router.put("/trigger-libraries/{library_id}/triggers/{item_id}", response_model=None)
+async def update_library_trigger(
+    library_id: int,
+    item_id: int,
+    payload: TriggerPatch,
+    db: AsyncSession = Depends(get_db),
+    _user: CurrentUser = Depends(require_root),
+) -> dict[str, Any]:
+    try:
+        data = {k: v for k, v in payload.model_dump().items() if v is not None}
+        return await update_library_item(db, library_id, item_id, data)
+    except KeyError as exc:
+        raise APIException(404, "trigger not found") from exc
+    except ValueError as exc:
+        raise _bad(exc) from exc
+
+
+@router.delete("/trigger-libraries/{library_id}/triggers/{item_id}", response_model=None)
+async def delete_library_trigger(
+    library_id: int,
+    item_id: int,
+    db: AsyncSession = Depends(get_db),
+    _user: CurrentUser = Depends(require_root),
+) -> dict[str, Any]:
+    try:
+        await delete_library_item(db, library_id, item_id)
+    except KeyError as exc:
+        raise APIException(404, "trigger not found") from exc
+    return {"deleted": True, "id": item_id}
+
+
+@router.post("/trigger-libraries/{library_id}/assign", response_model=None)
+async def assign_trigger_library(
+    library_id: int,
+    payload: AssignIn,
+    db: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_admin(user)
+    await assert_can_access_agent(db, user, payload.agentId)
+    try:
+        return await assign_library(db, library_id, payload.agentId)
+    except KeyError as exc:
+        raise APIException(404, "library not found") from exc
+    except ValueError as exc:
+        raise _bad(exc) from exc
+
+
+@router.post("/trigger-libraries/{library_id}/copy", response_model=None)
+async def copy_trigger_library(
+    library_id: int,
+    payload: AssignIn,
+    db: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_admin(user)
+    await assert_can_access_agent(db, user, payload.agentId)
+    try:
+        return await copy_library(db, library_id, payload.agentId)
+    except KeyError as exc:
+        raise APIException(404, "library not found") from exc
+    except ValueError as exc:
+        raise _bad(exc) from exc
+
+
+@router.post("/trigger-libraries/{library_id}/unassign", response_model=None)
+async def unassign_trigger_library(
+    library_id: int,
+    payload: AssignIn,
+    db: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_admin(user)
+    await assert_can_access_agent(db, user, payload.agentId)
+    try:
+        return await unassign_library(db, library_id, payload.agentId)
+    except KeyError as exc:
+        raise APIException(404, "assignment not found") from exc
+
+
+@router.post("/trigger-libraries/{library_id}/review", response_model=None)
+async def review_trigger_library(
+    library_id: int,
+    payload: AssignIn,
+    db: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_admin(user)
+    await assert_can_access_agent(db, user, payload.agentId)
+    try:
+        return await review_assignment(db, library_id, payload.agentId)
+    except KeyError as exc:
+        raise APIException(404, "assignment not found") from exc
+
+
+@router.put("/trigger-libraries/{library_id}/assignments/{agent_id}", response_model=None)
+async def enable_assignment(
+    library_id: int,
+    agent_id: str,
+    payload: EnabledIn,
+    db: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_admin(user)
+    await assert_can_access_agent(db, user, agent_id)
+    try:
+        return await set_assignment_enabled(db, library_id, agent_id, payload.enabled)
+    except KeyError as exc:
+        raise APIException(404, "assignment not found") from exc
+
+
+@router.get("/agent/{agent_id}/triggers", response_model=None)
+async def get_agent_triggers(
+    agent_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    await assert_can_access_agent(db, user, agent_id)
+    return await agent_trigger_section(db, agent_id)
+
+
+@router.put("/agent/{agent_id}/triggers/libraries/{library_id}/items/{item_id}", response_model=None)
+async def override_assigned_trigger(
+    agent_id: str,
+    library_id: int,
+    item_id: int,
+    payload: TriggerPatch,
+    db: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_admin(user)
+    await assert_can_access_agent(db, user, agent_id)
+    try:
+        data = {k: v for k, v in payload.model_dump().items() if v is not None}
+        return await save_override(db, agent_id, library_id, item_id, data)
+    except KeyError as exc:
+        raise APIException(404, "assignment not found") from exc
+    except ValueError as exc:
+        raise _bad(exc) from exc
+
+
+@router.post("/agent/{agent_id}/triggers/test", response_model=None)
+async def test_agent_triggers(
+    agent_id: str,
+    payload: TestIn,
+    db: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    await assert_can_access_agent(db, user, agent_id)
+    return await evaluate_utterance(
+        db,
+        utterance=payload.utterance,
+        agent_id=agent_id,
+        device_mac=payload.deviceMac,
+        source="admin_test",
+        dry_run=payload.dryRun,
+        execute=True,
+    )
+
+
+@router.post("/agent/{agent_id}/triggers", response_model=None)
+async def create_agent_owned_trigger(
+    agent_id: str,
+    payload: TriggerIn,
+    db: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_admin(user)
+    await assert_can_access_agent(db, user, agent_id)
+    try:
+        return await create_agent_trigger(db, agent_id, payload.model_dump())
+    except ValueError as exc:
+        raise _bad(exc) from exc
+
+
+@router.put("/agent/{agent_id}/triggers/{trigger_id}", response_model=None)
+async def update_agent_owned_trigger(
+    agent_id: str,
+    trigger_id: int,
+    payload: TriggerPatch,
+    db: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_admin(user)
+    await assert_can_access_agent(db, user, agent_id)
+    try:
+        data = {k: v for k, v in payload.model_dump().items() if v is not None}
+        return await update_agent_trigger(db, agent_id, trigger_id, data)
+    except KeyError as exc:
+        raise APIException(404, "trigger not found") from exc
+    except ValueError as exc:
+        raise _bad(exc) from exc
+
+
+@router.delete("/agent/{agent_id}/triggers/{trigger_id}", response_model=None)
+async def delete_agent_owned_trigger(
+    agent_id: str,
+    trigger_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    _require_admin(user)
+    await assert_can_access_agent(db, user, agent_id)
+    try:
+        await delete_agent_trigger(db, agent_id, trigger_id)
+    except KeyError as exc:
+        raise APIException(404, "trigger not found") from exc
+    return {"deleted": True, "id": trigger_id}
 
 
 @router.post(

@@ -47,7 +47,7 @@ _SAFE_RESULT_KEYS = {
     "nexusMac",
 }
 
-_LAST_FIRE: dict[tuple[int, str], float] = {}
+_LAST_FIRE: dict[tuple[str, str], float] = {}
 _DUPLICATE_WINDOW_SECONDS = 2.0
 
 
@@ -162,7 +162,13 @@ async def add_approved_command(db: AsyncSession, integration: str, command_name:
     return {"integration": integration, "commandName": name, "builtin": False}
 
 
-def validate_trigger_fields(payload: dict[str, Any], allowed_commands: list[str]) -> dict[str, Any]:
+def validate_trigger_fields(
+    payload: dict[str, Any],
+    allowed_commands: list[str],
+    *,
+    require_agent: bool = True,
+    allow_device: bool = True,
+) -> dict[str, Any]:
     name = str(payload.get("name") or "").strip()
     if not name:
         raise ValueError("name is required")
@@ -192,10 +198,12 @@ def validate_trigger_fields(payload: dict[str, Any], allowed_commands: list[str]
             except RevelRestError as exc:
                 raise ValueError(str(exc)) from exc
     agent_id = str(payload.get("agentId") or "").strip()
-    if not agent_id:
+    if require_agent and not agent_id:
         raise ValueError("assigned agent is required")
-    device_mac = normalize_mac(payload.get("deviceMac")) if payload.get("deviceMac") else None
-    if payload.get("deviceMac") and not device_mac:
+    if not allow_device and (payload.get("deviceMac") or payload.get("targetDisplay")):
+        raise ValueError("master libraries cannot embed a device or display id")
+    device_mac = normalize_mac(payload.get("deviceMac")) if allow_device and payload.get("deviceMac") else None
+    if allow_device and payload.get("deviceMac") and not device_mac:
         raise ValueError("device MAC is invalid")
     spoken = str(payload.get("spokenResponse") or "").strip() or None
     if spoken and len(spoken) > 240:
@@ -208,9 +216,11 @@ def validate_trigger_fields(payload: dict[str, Any], allowed_commands: list[str]
         "integration": integration,
         "command_name": command,
         "arguments": arguments,
-        "agent_id": agent_id[:32],
+        "agent_id": agent_id[:32] if agent_id else None,
         "device_mac": device_mac,
-        "target_display": (str(payload.get("targetDisplay") or "").strip() or None),
+        "target_display": (
+            (str(payload.get("targetDisplay") or "").strip() or None) if allow_device else None
+        ),
         "spoken_response": spoken,
         "priority": int(payload.get("priority") or 0),
         "cooldown_seconds": max(0, int(payload.get("cooldownSeconds") or 0)),
@@ -357,6 +367,16 @@ async def list_history(db: AsyncSession, limit: int = 50) -> list[dict[str, Any]
     return out
 
 
+def _history_trigger_id(trigger: dict[str, Any] | None) -> int | None:
+    if not trigger:
+        return None
+    raw = trigger.get("sourceItemId") or trigger.get("id")
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
 async def _record_history(
     db: AsyncSession,
     *,
@@ -372,7 +392,7 @@ async def _record_history(
 ) -> None:
     db.add(
         CcCommandTriggerHistory(
-            trigger_id=trigger.get("id") if trigger else None,
+            trigger_id=_history_trigger_id(trigger),
             trigger_name=trigger.get("name") if trigger else None,
             source=source,
             target=target,
@@ -387,20 +407,23 @@ async def _record_history(
     await db.commit()
 
 
-def _cooldown_hit(trigger: dict[str, Any], device_mac: str | None) -> bool:
+def _fire_key(trigger: dict[str, Any], agent_id: str | None) -> tuple[str, str]:
+    return (str(trigger.get("id") or ""), agent_id or "")
+
+
+def _cooldown_hit(trigger: dict[str, Any], agent_id: str | None) -> bool:
     if not trigger.get("id"):
         return False
     seconds = max(int(trigger.get("cooldownSeconds") or 0), _DUPLICATE_WINDOW_SECONDS)
-    key = (int(trigger["id"]), device_mac or "")
-    last = _LAST_FIRE.get(key)
+    last = _LAST_FIRE.get(_fire_key(trigger, agent_id))
     if last is None:
         return False
     return (time.time() - last) < seconds
 
 
-def _mark_fire(trigger: dict[str, Any], device_mac: str | None) -> None:
+def _mark_fire(trigger: dict[str, Any], agent_id: str | None) -> None:
     if trigger.get("id"):
-        _LAST_FIRE[(int(trigger["id"]), device_mac or "")] = time.time()
+        _LAST_FIRE[_fire_key(trigger, agent_id)] = time.time()
 
 
 def _reject_unsafe_args(arguments: dict[str, Any]) -> None:
@@ -503,23 +526,29 @@ async def evaluate_utterance(
     execute: bool = True,
 ) -> dict[str, Any]:
     started = time.perf_counter()
-    mac = normalize_mac(device_mac) if device_mac else None
-    triggers = await list_triggers(db, agent_id=agent_id, device_mac=mac)
-    scoped = []
-    for item in triggers:
-        if item["agentId"] != agent_id:
-            continue
-        if item["deviceMac"] and mac and item["deviceMac"] != mac:
-            continue
-        if item["deviceMac"] and not mac:
-            continue
-        scoped.append(item)
+    from .command_trigger_library import effective_triggers_for_agent, resolve_execution_mac
 
-    decision = select_trigger(
+    mac = await resolve_execution_mac(db, agent_id, device_mac)
+    # Isolation: only this agent's assigned, copied, and own triggers.
+    scoped = await effective_triggers_for_agent(db, agent_id)
+    owned = [item for item in scoped if item.get("source") in {"agent", "copied"}]
+    assigned = [item for item in scoped if item.get("source") == "assigned"]
+    owned_decision = select_trigger(
         utterance,
-        scoped,
+        owned,
         allow_ai_intent=dry_run or source == "admin_test",
     )
+    assigned_decision = select_trigger(
+        utterance,
+        assigned,
+        allow_ai_intent=dry_run or source == "admin_test",
+    )
+    if owned_decision.get("matched"):
+        decision = owned_decision
+    elif owned_decision.get("ambiguous") or owned_decision.get("negated"):
+        decision = owned_decision
+    else:
+        decision = assigned_decision
     base = {
         "matched": bool(decision.get("matched")),
         "ambiguous": bool(decision.get("ambiguous")),
@@ -562,11 +591,11 @@ async def evaluate_utterance(
         base["handled"] = False
         return base
 
-    if trigger.get("deviceMac") and mac and trigger.get("deviceMac") != mac:
-        base["reason"] = "device_not_authorized"
+    if trigger.get("pendingReview"):
+        base["reason"] = "pending_review"
         return base
 
-    if _cooldown_hit(trigger, mac):
+    if _cooldown_hit(trigger, agent_id):
         base["reason"] = "cooldown"
         base["handled"] = True
         base["spokenResponse"] = trigger.get("spokenResponse") or "That command was just used."
@@ -580,7 +609,7 @@ async def evaluate_utterance(
         result = await execute_revel_command(
             str(trigger.get("commandName")),
             dict(trigger.get("arguments") or {}),
-            mac=mac or trigger.get("deviceMac"),
+            mac=mac,
             dry_run=dry_run,
             approved=await approved_commands(db, str(trigger.get("integration") or INTEGRATION_REVEL)),
         )
@@ -602,7 +631,7 @@ async def evaluate_utterance(
     base["handled"] = True
     base["reason"] = str(safe.get("reason") or "ok")
     if not dry_run:
-        _mark_fire(trigger, mac)
+        _mark_fire(trigger, agent_id)
     await _record_history(
         db,
         trigger=trigger,
