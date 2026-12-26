@@ -82,22 +82,28 @@ test("Virtual and solid agent pages include a Triggers section", () => {
   const patient = readFileSync(join(here, "../app/patients/[id]/PatientDetailClient.tsx"), "utf8");
   const virtual = readFileSync(join(here, "../app/virtual-agents/control/page.tsx"), "utf8");
   const panel = readFileSync(join(here, "../components/AgentTriggersPanel.tsx"), "utf8");
-  assert.match(patient, /AgentTriggersPanel/);
+  const clientList = readFileSync(join(here, "../components/ClientTriggersList.tsx"), "utf8");
+  assert.match(patient, /ClientTriggersList/);
+  assert.doesNotMatch(patient, /AgentTriggersPanel/);
   assert.match(virtual, /AgentTriggersPanel/);
   assert.match(panel, /Assign/);
   assert.match(panel, /Copy/);
   assert.match(panel, /Assigned/);
   assert.match(panel, /Copied/);
   assert.match(panel, /Agent-specific/);
+  assert.match(clientList, /\/agent\/\$\{agentId\}\/triggers/);
+  assert.doesNotMatch(clientList, /Bind|Unbind|Assign|Copy|Dry-run|Choose a master library|<select|<button/);
 });
 
 test("Solid and virtual agent control panels can bind or unbind a master library", () => {
   const solid = readFileSync(join(here, "../components/VoiceSelector.tsx"), "utf8");
   const virtual = readFileSync(join(here, "../app/virtual-agents/control/page.tsx"), "utf8");
   const panel = readFileSync(join(here, "../components/AgentTriggersPanel.tsx"), "utf8");
+  const patient = readFileSync(join(here, "../app/patients/[id]/PatientDetailClient.tsx"), "utf8");
   assert.match(solid, /AgentTriggersPanel/);
   assert.match(solid, /Triggers/);
   assert.match(virtual, /AgentTriggersPanel/);
+  assert.doesNotMatch(patient, /AgentTriggersPanel/);
   assert.match(panel, /Bind/);
   assert.match(panel, /Unbind/);
   assert.match(panel, /Choose a master library/);
