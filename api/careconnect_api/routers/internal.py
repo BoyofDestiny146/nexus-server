@@ -32,6 +32,8 @@ Endpoints
 * ``GET /api/internal/device/{mac}/session-persona`` — composed XiaoZhi session
   prompt: device Agent Personality override if assigned and active, else the
   bound client's stored ``system_prompt``. Requires ``X-Internal-Token``.
+* ``GET /api/internal/device/{mac}/calendar`` — read-only Google Calendar brief
+  for the bound client. Never returns the private iCal URL.
 """
 from __future__ import annotations
 
@@ -45,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_db
 from ..envelope import APIException
+from ..calendar_brief import calendar_brief_for_device
 from ..device_personality import resolve_session_persona
 from ..knowledge_retrieval import device_knowledge_search
 from ..knowledge_revel import evaluate_knowledge_revel
@@ -433,3 +436,23 @@ async def internal_device_session_persona(
     if persona is None:
         raise APIException(404, "device not found")
     return persona
+
+
+@router.get(
+    "/device/{mac}/calendar",
+    response_model=None,
+    dependencies=[Depends(require_internal_token)],
+)
+async def internal_device_calendar(
+    mac: str,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Today and upcoming events for the Watcher's bound client.
+
+    Read-only. Never returns the private iCal URL. Unbound devices and
+    clients without a saved calendar return ``connected: false``.
+    """
+    brief = await calendar_brief_for_device(db, mac)
+    for banned in ("icalUrl", "ical_url", "url", "secretEnc", "secret_enc"):
+        brief.pop(banned, None)
+    return brief

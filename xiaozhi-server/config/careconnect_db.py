@@ -95,6 +95,7 @@ KNOWLEDGE_SEARCH_URL = os.environ.get(
     "http://127.0.0.1:8080/api/internal/device/{mac}/knowledge-search",
 )
 SESSION_PERSONA_ROUTE = "/api/internal/device/{mac}/session-persona"
+CALENDAR_ROUTE = "/api/internal/device/{mac}/calendar"
 DB_HOST = os.environ.get("CC_DB_HOST", "127.0.0.1")
 DB_PORT = int(os.environ.get("CC_DB_PORT", "3306"))
 DB_USER = os.environ.get("CC_DB_USER", "xiaozhi")
@@ -667,6 +668,51 @@ def _knowledge_search_timeout() -> float:
         return max(0.2, min(float(os.environ.get("CC_KNOWLEDGE_SEARCH_TIMEOUT") or "2.0"), 5.0))
     except (TypeError, ValueError):
         return 2.0
+
+
+def _calendar_url(mac_address: str) -> str:
+    explicit = (os.environ.get("CC_CALENDAR_URL") or "").strip()
+    template = explicit or f"{_careconnect_api_origin()}{CALENDAR_ROUTE}"
+    encoded = quote((mac_address or "").strip(), safe=":")
+    if "{mac}" in template:
+        return template.replace("{mac}", encoded)
+    return f"{template.rstrip('/')}/{encoded}/calendar"
+
+
+def fetch_device_calendar(mac_address: str) -> Optional[dict]:
+    """GET the bound client's calendar brief. Fail-open: errors return None."""
+    token = _token()
+    mac = (mac_address or "").strip()
+    if not token or not mac:
+        return None
+    try:
+        resp = httpx.get(
+            _calendar_url(mac),
+            headers={"X-Internal-Token": token},
+            timeout=4.5,
+        )
+        if resp.status_code >= 400:
+            log.warning(
+                "calendar brief http=%s mac=%s",
+                resp.status_code,
+                _display_mac(mac),
+            )
+            return None
+        data = resp.json()
+        if isinstance(data, dict) and data.get("code") not in (None, 0):
+            return None
+        if isinstance(data, dict) and isinstance(data.get("data"), dict):
+            data = data["data"]
+        if isinstance(data, dict):
+            data.pop("icalUrl", None)
+            data.pop("url", None)
+            return data
+    except Exception as e:
+        log.debug(
+            "careconnect_db.fetch_device_calendar failed (non-fatal) type=%s",
+            type(e).__name__,
+        )
+    return None
 
 
 def search_device_knowledge(

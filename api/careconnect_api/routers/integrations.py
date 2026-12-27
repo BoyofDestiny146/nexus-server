@@ -792,7 +792,13 @@ async def delete_google_calendar(
     await assert_can_access_agent(db, user, agent_id)
     row = await _get_row(db, agent_id, PROVIDER_GOOGLE_CALENDAR)
     if row is None:
-        raise APIException(404, "Google Calendar is not connected")
+        # Idempotent: a stale Connected dialog must still be able to clear.
+        return {
+            "provider": PROVIDER_GOOGLE_CALENDAR,
+            "disconnected": True,
+            "clientPreserved": True,
+            "devicesPreserved": True,
+        }
     try:
         await db.execute(
             delete(ClientIntegration).where(

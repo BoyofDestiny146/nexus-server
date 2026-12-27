@@ -154,12 +154,21 @@ def _is_blocked_ip(raw: str) -> bool:
     return False
 
 
+def normalize_ical_url(url: str) -> str:
+    """Accept pasted Google iCal links, including webcal and wrapped whitespace."""
+    raw = "".join((url or "").split())
+    lower = raw.lower()
+    if lower.startswith("webcal://"):
+        raw = "https://" + raw[9:]
+    elif lower.startswith("webcals://"):
+        raw = "https://" + raw[10:]
+    return raw
+
+
 def _require_google_https_url(url: str) -> Any:
-    raw = (url or "").strip()
+    raw = normalize_ical_url(url)
     if not raw:
         raise APIException(400, "Private Google Calendar iCal URL is required")
-    if any(ch.isspace() for ch in raw):
-        raise APIException(400, "iCal URL is not a Google Calendar HTTPS address")
     parsed = urlparse(raw)
     if parsed.scheme.lower() != "https":
         raise APIException(400, "iCal URL must be HTTPS")

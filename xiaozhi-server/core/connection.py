@@ -913,6 +913,30 @@ class ConnectionHandler:
             return None
         return prior
 
+    def _cc_ground_calendar_messages(self, query: str, messages: list) -> list:
+        """Append the bound client's calendar brief for appointment questions."""
+        original = messages
+        try:
+            from core.calendar_grounding import ground_calendar_messages
+            from config.careconnect_db import fetch_device_calendar
+
+            grounded, _meta = ground_calendar_messages(
+                mac=self.device_id or "",
+                query=query,
+                messages=messages,
+                lookup=fetch_device_calendar,
+                logger=self.logger.bind(tag=TAG),
+            )
+            return grounded
+        except Exception as exc:
+            try:
+                self.logger.bind(tag=TAG).warning(
+                    f"calendar grounding failed (non-fatal): {type(exc).__name__}"
+                )
+            except Exception:
+                pass
+            return original
+
     def _cc_ground_llm_messages(self, query: str, messages: list) -> list:
         """Append authorized Nexus Knowledge to this LLM call only. Fail-open.
 
@@ -1378,6 +1402,7 @@ class ConnectionHandler:
                 memory_str, self.config.get("voiceprint", {})
             )
             if not tool_call and depth == 0 and not _cc_camera:
+                llm_messages = self._cc_ground_calendar_messages(query, llm_messages)
                 llm_messages = self._cc_ground_llm_messages(query, llm_messages)
                 self._cc_maybe_knowledge_revel(query)
             if self.intent_type == "function_call" and functions is not None:

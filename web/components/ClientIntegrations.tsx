@@ -104,6 +104,14 @@ function formatCalendarEvent(ev: CalendarEventPreview | null | undefined): strin
   return `${title} — ${formatCalendarWhen(ev)}`;
 }
 
+function normalizeIcalPaste(value: string): string {
+  let raw = value.trim().replace(/\s+/g, "");
+  if (/^webcals?:\/\//i.test(raw)) {
+    raw = `https://${raw.replace(/^webcals?:\/\//i, "")}`;
+  }
+  return raw;
+}
+
 function RevelDeviceResults({
   devices,
   discovering,
@@ -533,16 +541,24 @@ export function ClientIntegrations({ agentId, botName, agentName, knowledgeTick 
   }
 
   async function saveGoogleCalendar() {
-    if (busy || !icalUrl.trim()) return;
+    const pasted = normalizeIcalPaste(icalUrl);
+    if (busy || !pasted) return;
     setBusy(true);
     setErr(null);
     setTestNote(null);
     try {
-      await apiPut(`/agent/${agentId}/integrations/google-calendar`, {
-        icalUrl: icalUrl.trim(),
-      });
+      const saved = await apiPut<ClientIntegration>(
+        `/agent/${agentId}/integrations/google-calendar`,
+        { icalUrl: pasted },
+      );
       setIcalUrl("");
       setShowReplaceCalendar(false);
+      setItems((prev) => {
+        if (!prev) return prev;
+        return prev.map((row) =>
+          row.provider === "google_calendar" ? { ...row, ...saved, connected: true } : row,
+        );
+      });
       await refresh();
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Could not save the calendar URL.");
@@ -586,6 +602,8 @@ export function ClientIntegrations({ agentId, botName, agentName, knowledgeTick 
       setPanel(null);
       await refresh();
       onChanged?.();
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Could not disconnect this connection.");
     } finally {
       setBusy(false);
     }
@@ -1334,12 +1352,13 @@ export function ClientIntegrations({ agentId, botName, agentName, knowledgeTick 
                   onChange={(e) => setIcalUrl(e.target.value)}
                 />
                 <div className="helper">
-                  Stored encrypted. Nexus will not show this URL again after save.
+                  Paste the Secret address in iCal format from Google Calendar settings.
+                  webcal links and wrapped lines are accepted. Stored encrypted. Nexus will not show this URL again after save.
                 </div>
                 <button
                   type="button"
                   className="btn-primary text-[12px] mt-3"
-                  disabled={busy || icalUrl.trim().length < 16}
+                  disabled={busy || normalizeIcalPaste(icalUrl).length < 16}
                   onClick={() => void saveGoogleCalendar()}
                 >
                   {busy && <Loader2 size={12} className="animate-spin" />}

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -280,6 +280,18 @@ def test_validate_rejects_private_dns(monkeypatch):
         validate_ical_url(_ICAL_URL)
 
 
+def test_validate_accepts_webcal_and_wrapped_paste(monkeypatch):
+    monkeypatch.setattr(
+        "careconnect_api.gcal_ical.resolve_host_ips",
+        lambda host: ["8.8.8.8"],
+    )
+    wrapped = _ICAL_URL.replace("https://", "webcal://")
+    cleaned = validate_ical_url(f"  {wrapped[:40]}\n{wrapped[40:]}  ")
+    assert cleaned.startswith("https://calendar.google.com/calendar/ical/")
+    assert cleaned.endswith("/basic.ics")
+    assert "webcal://" not in cleaned
+
+
 # ---------- connect / encrypt / GET ----------
 
 
@@ -327,6 +339,26 @@ async def test_connect_stores_encrypted_url_not_plaintext(
 
 
 @pytest.mark.asyncio
+async def test_connect_accepts_webcal_paste(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    agent_id = await _onboard(client, admin_token)
+    webcal = _ICAL_URL.replace("https://", "webcal://")
+    data = await _connect_gcal(client, admin_token, agent_id, url=webcal)
+    assert data["connected"] is True
+    db_session.expire_all()
+    row = (
+        await db_session.execute(
+            select(ClientIntegration).where(
+                ClientIntegration.agent_id == agent_id,
+                ClientIntegration.provider == "google_calendar",
+            )
+        )
+    ).scalar_one()
+    assert decrypt_secret(row.secret_enc) == _ICAL_URL
+
+
+@pytest.mark.asyncio
 async def test_get_never_returns_ical_url(
     client: AsyncClient, admin_token: str
 ):
@@ -351,6 +383,12 @@ async def test_disconnect_removes_only_integration(
         headers=_auth(admin_token),
     )
     assert deleted.json()["code"] == 0
+    again = await client.delete(
+        f"/api/agent/{agent_id}/integrations/google-calendar",
+        headers=_auth(admin_token),
+    )
+    assert again.json()["code"] == 0
+    assert again.json()["data"]["disconnected"] is True
     db_session.expire_all()
     assert await db_session.get(AiAgent, agent_id) is not None
     n = (
@@ -375,7 +413,8 @@ async def test_connection_with_mocked_ics(
 
     async def _fake_fetch(url: str, **_k):
         assert url == _ICAL_URL
-        return _med_ics()
+        soon = datetime.now(_TZ) + timedelta(hours=2)
+        return _med_ics(soon.strftime("%Y%m%dT%H%M%S"))
 
     monkeypatch.setattr("careconnect_api.routers.integrations.fetch_ics", _fake_fetch)
     resp = await client.post(
@@ -827,3 +866,70 @@ async def test_timeline_attaches_to_latest_session_and_chat_history_api(
     assert _ICAL_URL not in _blob(body)
     assert captured and captured[0]["chatType"] == CHAT_TYPE_SYSTEM
     assert captured[0]["sessionId"] == "live-session-1"
+
+
+@pytest.mark.asyncio
+async def test_device_calendar_brief_answers_today_without_url(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    from careconnect_api.settings import settings
+
+    agent_id = await _onboard(client, admin_token)
+    await _bind_watcher(db_session, agent_id)
+    missing = await client.get(
+        f"/api/internal/device/{_COLON_MAC}/calendar",
+        headers={"X-Internal-Token": settings.internal_token},
+    )
+    missing_body = missing.json()
+    assert missing_body["code"] == 0, missing_body
+    assert missing_body["data"]["connected"] is False
+    assert _ICAL_URL not in _blob(missing_body)
+    assert _TOKEN not in _blob(missing_body)
+
+    await _connect_gcal(client, admin_token, agent_id)
+    soon = datetime.now(_TZ) + timedelta(hours=1)
+
+    async def _fake_fetch(url: str, **_k):
+        assert url == _ICAL_URL
+        return _med_ics(soon.strftime("%Y%m%dT%H%M%S"))
+
+    monkeypatch.setattr("careconnect_api.calendar_brief.fetch_ics", _fake_fetch)
+    resp = await client.get(
+        f"/api/internal/device/{_COLON_MAC}/calendar",
+        headers={"X-Internal-Token": settings.internal_token},
+    )
+    body = resp.json()
+    assert body["code"] == 0, body
+    data = body["data"]
+    assert data["connected"] is True
+    assert data["today"]
+    assert data["today"][0]["title"] == "Afternoon Medication Reminder"
+    blob = _blob(body)
+    assert _ICAL_URL not in blob
+    assert _TOKEN not in blob
+    assert "icalUrl" not in data
+    assert "url" not in data
+
+
+@pytest.mark.asyncio
+async def test_disconnect_then_calendar_brief_is_disconnected(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    from careconnect_api.settings import settings
+
+    agent_id = await _onboard(client, admin_token)
+    await _bind_watcher(db_session, agent_id)
+    await _connect_gcal(client, admin_token, agent_id)
+    deleted = await client.delete(
+        f"/api/agent/{agent_id}/integrations/google-calendar",
+        headers=_auth(admin_token),
+    )
+    assert deleted.json()["code"] == 0
+    resp = await client.get(
+        f"/api/internal/device/{_COLON_MAC}/calendar",
+        headers={"X-Internal-Token": settings.internal_token},
+    )
+    body = resp.json()
+    assert body["code"] == 0, body
+    assert body["data"]["connected"] is False
+    assert body["data"]["today"] == []
