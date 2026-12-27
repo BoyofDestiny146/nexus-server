@@ -184,7 +184,6 @@ function DeviceTableRow({ d, onDeleted }: { d: DeviceRow; onDeleted: () => void 
             mac={d.macAddress}
             deviceId={d.id}
             agentId={d.agentId}
-            agentName={d.agentName}
             onDeleted={() => {
               setVoiceOpen(false);
               onDeleted();
@@ -248,7 +247,6 @@ function DeviceCard({ d, onDeleted }: { d: DeviceRow; onDeleted: () => void }) {
             mac={d.macAddress}
             deviceId={d.id}
             agentId={d.agentId}
-            agentName={d.agentName}
             onDeleted={() => {
               setVoiceOpen(false);
               onDeleted();

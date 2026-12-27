@@ -102,6 +102,10 @@ test("Solid and virtual agent control panels can bind or unbind a master library
   const patient = readFileSync(join(here, "../app/patients/[id]/PatientDetailClient.tsx"), "utf8");
   assert.match(solid, /AgentTriggersPanel/);
   assert.match(solid, /Triggers/);
+  assert.match(solid, /Control for \$\{botName\}/);
+  assert.match(solid, /botName/);
+  assert.doesNotMatch(solid, /Control ·/);
+  assert.doesNotMatch(solid, /agentName/);
   assert.match(virtual, /AgentTriggersPanel/);
   assert.doesNotMatch(patient, /AgentTriggersPanel/);
   assert.match(panel, /Bind/);

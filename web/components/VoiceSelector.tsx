@@ -18,7 +18,7 @@ import { apiGet, apiPut, apiPost, apiBinary, apiDelete, ApiError } from "@/lib/a
 import { classNames } from "@/lib/format";
 import { Modal } from "@/components/Modal";
 import { AgentTriggersPanel } from "@/components/AgentTriggersPanel";
-import type { AgentPersonality, DevicePersonalityAssignment, DeviceVoice, VoiceCatalog } from "@/lib/types";
+import type { AgentDetail, AgentPersonality, DevicePersonalityAssignment, DeviceVoice, VoiceCatalog } from "@/lib/types";
 import { PERSONALITY_SECTION_ORDER } from "@/lib/types";
 import { groupedVoiceOptions, voiceLabel } from "@/lib/voiceCatalog";
 import {
@@ -34,7 +34,6 @@ interface Props {
   mac: string;
   deviceId: string;
   agentId?: string | null;
-  agentName?: string | null;
   onDeleted?: () => void;
   open: boolean;
   onClose: () => void;
@@ -48,7 +47,7 @@ const DEFAULT_TEST_MESSAGE = "Hello, this is a test message from CareConnect.";
 const selectClass =
   "bg-white border border-slate-line/80 rounded-card px-2.5 py-1.5 text-[13px] text-slate-deep tracking-tight focus:outline-none focus:border-teal focus:ring-2 focus:ring-teal/15 transition";
 
-export function VoiceSelector({ mac, deviceId, agentId, agentName, onDeleted, open, onClose }: Props) {
+export function VoiceSelector({ mac, deviceId, agentId, onDeleted, open, onClose }: Props) {
   const [catalog, setCatalog] = useState<VoiceCatalog | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -63,6 +62,7 @@ export function VoiceSelector({ mac, deviceId, agentId, agentName, onDeleted, op
   const [power, setPower] = useState<DevicePowerSettings>(DEFAULT_POWER);
   const [powerApplyState, setPowerApplyState] = useState<DeviceVoice["powerApplyState"]>("unset");
   const [powerSaveMessage, setPowerSaveMessage] = useState<string | null>(null);
+  const [botName, setBotName] = useState("");
 
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -119,6 +119,20 @@ export function VoiceSelector({ mac, deviceId, agentId, agentName, onDeleted, op
     load();
     return () => { cancelled = true; };
   }, [mac]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setBotName("");
+    if (!agentId) return;
+    apiGet<AgentDetail>(`/agent/${encodeURIComponent(agentId)}`)
+      .then((agent) => {
+        if (!cancelled) setBotName((agent.botName || "").trim());
+      })
+      .catch(() => {
+        if (!cancelled) setBotName("");
+      });
+    return () => { cancelled = true; };
+  }, [agentId]);
 
   useEffect(() => {
     return () => {
@@ -304,7 +318,7 @@ export function VoiceSelector({ mac, deviceId, agentId, agentName, onDeleted, op
   const previewBusy = previewStatus === "loading" || previewStatus === "playing";
   const bound = Boolean(agentId);
   const saving = saveStatus === "saving";
-  const title = agentName ? `Control · ${agentName}` : "Device control";
+  const title = botName ? `Control for ${botName}` : "Control";
 
   const footer = (
     <div className="flex w-full flex-wrap items-center justify-between gap-3">
