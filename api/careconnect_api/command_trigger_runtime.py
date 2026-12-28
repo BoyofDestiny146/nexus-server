@@ -354,6 +354,9 @@ async def run_trigger_actions(
                 agent_type=agent_type,
                 session_connected=session_connected,
                 dry_run=dry_run,
+                metric=action.get("metric"),
+                sensor_type=action.get("sensorType"),
+                device_id=action.get("deviceId"),
             )
             if result.get("message") and not (portal_report and portal_report.get("message")):
                 spoken = result["message"]

@@ -1,0 +1,141 @@
+{
+  "name": "Basic Portal Information",
+  "libraryType": "care_wellness",
+  "enabled": false,
+  "description": "Inactive development template. Do not bind or activate for live Agents.",
+  "triggers": [
+    {
+      "name": "Heart rate",
+      "phrases": ["What is my heart rate?", "latest heart rate"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "jstyle",
+          "metric": "heartRate"
+        }
+      ]
+    },
+    {
+      "name": "Blood pressure",
+      "phrases": ["What is my blood pressure?", "latest blood pressure"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "jstyle",
+          "metric": "bloodPressure"
+        }
+      ]
+    },
+    {
+      "name": "Blood oxygen",
+      "phrases": ["What is my blood oxygen?", "latest SpO2"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "jstyle",
+          "metric": "spo2"
+        }
+      ]
+    },
+    {
+      "name": "Skin temperature",
+      "phrases": ["What is my skin temperature?", "latest skin temperature"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "jstyle",
+          "metric": "skinTemperature"
+        }
+      ]
+    },
+    {
+      "name": "HRV",
+      "phrases": ["What is my HRV?", "latest HRV"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "jstyle",
+          "metric": "hrv"
+        }
+      ]
+    },
+    {
+      "name": "Steps",
+      "phrases": ["How many steps have I taken?", "latest steps"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "jstyle",
+          "metric": "steps"
+        }
+      ]
+    },
+    {
+      "name": "Assigned caregivers",
+      "phrases": ["Who is my caregiver?", "assigned caregivers"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "caregiver_assignment"
+        }
+      ]
+    },
+    {
+      "name": "Bio-EV brief temperature",
+      "phrases": ["What is my brief temperature?", "Bio-EV temperature"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "bio_ev",
+          "metric": "briefTemperature"
+        }
+      ]
+    },
+    {
+      "name": "Homey measurement",
+      "phrases": ["What is my Homey measurement?", "latest Homey reading"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "homey",
+          "metric": "measurement"
+        }
+      ]
+    }
+  ]
+}

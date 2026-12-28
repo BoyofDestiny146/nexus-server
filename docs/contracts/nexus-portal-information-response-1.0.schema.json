@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://nexus.warehouse-13.biz/contracts/nexus-portal-information-response-1.0.schema.json",
-  "title": "BridgingCare Portal information response (proposed, provisional)",
-  "description": "Proposed synchronous response. Nexus validates JSON, requestId, correlationId, accountId, clientId, informationType, and expiry before speaking. Missing facts must be returned as unavailable. Nexus never invents Portal information.",
+  "title": "BridgingCare Portal information response",
+  "description": "Synchronous response. Nexus validates JSON, requestId, correlationId, accountId, clientId, informationType, metric where applicable, status, and expiry before speaking recorded facts with units and timestamps. Missing facts must be returned as unavailable. Nexus never invents Portal information.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -24,13 +24,12 @@
     "informationType": {
       "type": "string",
       "enum": [
-        "next_appointment",
-        "daily_schedule",
         "latest_sensor_measurement",
-        "caregiver_assignment",
-        "reminders"
+        "caregiver_assignment"
       ]
     },
+    "metric": { "type": "string" },
+    "sensorType": { "type": "string" },
     "status": { "type": "string", "enum": ["ok", "unavailable", "unauthorized", "expired"] },
     "generatedAt": { "type": "string" },
     "spoken": { "type": "string", "maxLength": 500 },

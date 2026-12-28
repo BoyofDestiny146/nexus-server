@@ -125,20 +125,7 @@ def resolve_calendar_information_conflict(
     hits = matching_triggers(utterance, triggers)
     calendar_hits = [item for item in hits if is_calendar_display(item)]
     info_hits = [item for item in hits if is_portal_information_request(item)]
-    has_calendar = any(is_calendar_display(item) for item in triggers)
-    has_info = any(is_portal_information_request(item) for item in triggers)
     intent = classify_request_intent(utterance)
-
-    if has_calendar and has_info and intent == "ambiguous" and (calendar_hits or info_hits):
-        return {
-            **current,
-            "matched": False,
-            "ambiguous": True,
-            "reason": "ambiguous",
-            "trigger": None,
-            "spokenResponse": CLARIFY_SPEECH,
-            "handled": True,
-        }
 
     if calendar_hits and info_hits:
         if intent == "display":
@@ -147,19 +134,6 @@ def resolve_calendar_information_conflict(
         if intent == "information":
             winner = info_hits[0]
             return {**current, "matched": True, "ambiguous": False, "reason": "matched", "trigger": winner}
-        return {
-            **current,
-            "matched": False,
-            "ambiguous": True,
-            "reason": "ambiguous",
-            "trigger": None,
-            "spokenResponse": CLARIFY_SPEECH,
-            "handled": True,
-        }
-
-    if calendar_hits and not info_hits and intent == "information":
-        # Live Calendar Display currently owns "appointment". An information
-        # question must not silently become a display command.
         return {
             **current,
             "matched": False,

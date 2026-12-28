@@ -25,6 +25,9 @@ interface TriggerAction {
   knowledgeBaseIds?: number[];
   question?: string;
   informationType?: string;
+  metric?: string;
+  sensorType?: string;
+  deviceId?: string;
   messageText?: string;
   mediaId?: string;
 }
@@ -85,7 +88,10 @@ const EMPTY = {
   knowledgeBaseIds: "",
   portalQuestion: "",
   portalRequest: false,
-  informationType: "next_appointment",
+  informationType: "latest_sensor_measurement",
+  sensorType: "jstyle",
+  metric: "heartRate",
+  deviceId: "",
   showAdvanced: false,
   priority: 0,
   cooldownSeconds: 0,
@@ -184,7 +190,10 @@ function LibraryView() {
       knowledgeBaseIds: (portal?.knowledgeBaseIds || []).join(", "),
       portalQuestion: portal?.question || "",
       portalRequest: Boolean(portalRequest),
-      informationType: portalRequest?.informationType || "next_appointment",
+      informationType: portalRequest?.informationType || "latest_sensor_measurement",
+      sensorType: portalRequest?.sensorType || "jstyle",
+      metric: portalRequest?.metric || "heartRate",
+      deviceId: portalRequest?.deviceId || "",
       showAdvanced: false,
       priority: item.priority,
       cooldownSeconds: item.cooldownSeconds,
@@ -211,12 +220,18 @@ function LibraryView() {
       });
     }
     if (form.portalRequest) {
-      actions.push({
+      const portalAction: TriggerAction = {
         type: "portal_information_request",
         order: 35,
         condition: "always",
         informationType: form.informationType,
-      });
+      };
+      if (form.informationType === "latest_sensor_measurement") {
+        portalAction.sensorType = form.sensorType;
+        portalAction.metric = form.metric;
+        if (form.deviceId.trim()) portalAction.deviceId = form.deviceId.trim();
+      }
+      actions.push(portalAction);
     }
     if (form.notifyCaregiver) {
       actions.push({
@@ -384,13 +399,52 @@ function LibraryView() {
               {form.portalRequest && (
                 <>
                   <select className="input" value={form.informationType} onChange={(e) => setForm({ ...form, informationType: e.target.value })} aria-label="Portal information type">
-                    <option value="next_appointment">Next appointment</option>
-                    <option value="daily_schedule">Daily schedule</option>
                     <option value="latest_sensor_measurement">Latest recorded sensor measurement</option>
                     <option value="caregiver_assignment">Caregiver assignment</option>
-                    <option value="reminders">Reminders</option>
                   </select>
-                  <p className="text-[12px] text-slate-muted">Categories are provisional pending BridgingCare Henry. This is a request and response, not an escalation or caregiver notification.</p>
+                  {form.informationType === "latest_sensor_measurement" && (
+                    <>
+                      <select className="input" value={form.sensorType} onChange={(e) => {
+                        const sensorType = e.target.value;
+                        const metric = sensorType === "bio_ev" ? "briefTemperature" : sensorType === "homey" ? "measurement" : "heartRate";
+                        setForm({ ...form, sensorType, metric });
+                      }} aria-label="Portal sensor type">
+                        <option value="jstyle">J-Style</option>
+                        <option value="bio_ev">Bio-EV</option>
+                        <option value="homey">Homey</option>
+                      </select>
+                      <select className="input" value={form.metric} onChange={(e) => setForm({ ...form, metric: e.target.value })} aria-label="Portal metric">
+                        {form.sensorType === "jstyle" && (
+                          <>
+                            <option value="heartRate">Heart rate</option>
+                            <option value="bloodPressure">Blood pressure</option>
+                            <option value="spo2">Blood oxygen</option>
+                            <option value="skinTemperature">Skin temperature</option>
+                            <option value="hrv">HRV</option>
+                            <option value="steps">Steps</option>
+                            <option value="activity">Activity</option>
+                          </>
+                        )}
+                        {form.sensorType === "bio_ev" && (
+                          <>
+                            <option value="briefTemperature">Brief temperature</option>
+                            <option value="briefHumidity">Brief humidity</option>
+                            <option value="sensorTemperature">Sensor temperature</option>
+                            <option value="activityStatus">Activity status</option>
+                            <option value="fallDetected">Fall detected</option>
+                          </>
+                        )}
+                        {form.sensorType === "homey" && (
+                          <>
+                            <option value="measurement">Recorded measurement</option>
+                            <option value="activity">Activity</option>
+                          </>
+                        )}
+                      </select>
+                      <input className="input" placeholder="Optional authorized device id" value={form.deviceId} onChange={(e) => setForm({ ...form, deviceId: e.target.value })} aria-label="Authorized device id" />
+                    </>
+                  )}
+                  <p className="text-[12px] text-slate-muted">Appointments, daily schedules, and reminders stay on Google Calendar and Calendar Display. Metric names are pending BridgingCare Henry confirmation. This is a request and response, not an escalation or caregiver notification.</p>
                 </>
               )}
               <label className="flex items-center gap-2 text-[13px]">

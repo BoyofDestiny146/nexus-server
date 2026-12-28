@@ -1,8 +1,8 @@
 """Portal Information Request: request/response, not escalation or notify.
 
 Existing Care & Wellness, escalation, and trigger-report JSON contracts stay
-unchanged. This path uses the mock adapter until BridgingCare Henry agrees
-the live contract. Nexus never invents missing Portal facts.
+unchanged. Live Portal POST stays disabled. The mock adapter is the default.
+Nexus never invents missing Portal facts.
 """
 from __future__ import annotations
 
@@ -18,20 +18,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .bridgingcare_events import mapping_for_agent
 from .conversation_triggers import authorized_resident_id, resolve_agent_type
 from .models import AiAgent, CcPortalInformationRequest
-from .portal_information_mock import (
-    PROVISIONAL_CATEGORIES,
-    mock_portal_information,
-    parse_adapter_body,
+from .portal_information_http import portal_information_execute_enabled, post_portal_information
+from .portal_information_metrics import normalize_portal_selectors
+from .portal_information_mock import mock_portal_information, parse_adapter_body
+from .portal_information_speech import (
+    UNAVAILABLE_SPEECH,
+    speech_from_validated_response,
 )
 
 log = logging.getLogger("portal_information_request")
 
-UNAVAILABLE_SPEECH = "The portal information is unavailable right now."
 UNAUTHORIZED_SPEECH = "I cannot retrieve that portal information."
 EXPIRED_SPEECH = "That portal request expired before the answer arrived."
 REQUEST_TTL_S = 30
 
-# Ids sent to BridgingCare (proposed mock contract).
+# Ids sent to BridgingCare.
 BRIDGINGCARE_REQUEST_FIELDS = (
     "schemaVersion",
     "requestId",
@@ -42,6 +43,11 @@ BRIDGINGCARE_REQUEST_FIELDS = (
     "informationType",
     "generatedAt",
     "expiresAt",
+)
+OPTIONAL_BRIDGINGCARE_FIELDS = (
+    "metric",
+    "sensorType",
+    "deviceId",
 )
 # Ids that stay inside Nexus.
 INTERNAL_CONTEXT_FIELDS = (
@@ -77,10 +83,9 @@ def _parse_z(value: str | None) -> datetime | None:
 
 
 def normalize_information_type(raw: Any) -> str:
-    value = str(raw or "").strip()
-    if value not in PROVISIONAL_CATEGORIES:
-        raise ValueError("information type is not a provisional Portal category")
-    return value
+    from .portal_information_metrics import normalize_information_type as _normalize
+
+    return _normalize(raw)
 
 
 async def build_request_context(
@@ -90,9 +95,17 @@ async def build_request_context(
     information_type: str,
     session_id: str | None,
     agent_type: str | None = None,
+    metric: str | None = None,
+    sensor_type: str | None = None,
+    device_id: str | None = None,
 ) -> dict[str, Any]:
     """Build context from server-side associations only."""
-    info_type = normalize_information_type(information_type)
+    selectors = normalize_portal_selectors(
+        information_type=information_type,
+        metric=metric,
+        sensor_type=sensor_type,
+        device_id=device_id,
+    )
     agent = await db.get(AiAgent, agent_id)
     if agent is None:
         raise ValueError("agent not found")
@@ -112,7 +125,10 @@ async def build_request_context(
         "agentId": agent_id,
         "agentType": resolved_type,
         "conversationSessionId": session_id,
-        "informationType": info_type,
+        "informationType": selectors["informationType"],
+        "metric": selectors["metric"],
+        "sensorType": selectors["sensorType"],
+        "deviceId": selectors["deviceId"],
         "timestamp": _now_z(),
         "expiration": expires.isoformat().replace("+00:00", "Z"),
         "accountId": mapped.account_id if mapped is not None else None,
@@ -124,8 +140,8 @@ async def build_request_context(
 
 
 def bridgingcare_request_payload(context: dict[str, Any]) -> dict[str, Any]:
-    """Proposed outbound body. Nexus organization and session ids stay internal."""
-    return {
+    """Outbound body. Nexus organization and session ids stay internal."""
+    payload = {
         "schemaVersion": "1.0",
         "requestId": context["requestId"],
         "correlationId": context["correlationId"],
@@ -136,6 +152,13 @@ def bridgingcare_request_payload(context: dict[str, Any]) -> dict[str, Any]:
         "generatedAt": context["timestamp"],
         "expiresAt": context["expiration"],
     }
+    if context.get("metric"):
+        payload["metric"] = context["metric"]
+    if context.get("sensorType"):
+        payload["sensorType"] = context["sensorType"]
+    if context.get("deviceId"):
+        payload["deviceId"] = context["deviceId"]
+    return payload
 
 
 async def _store_request(
@@ -157,6 +180,9 @@ async def _store_request(
         agent_type=str(context["agentType"]),
         conversation_session_id=context.get("conversationSessionId"),
         information_type=str(context["informationType"]),
+        metric=context.get("metric"),
+        sensor_type=context.get("sensorType"),
+        device_id=context.get("deviceId"),
         account_id=context.get("accountId"),
         client_id=context.get("clientId"),
         companion_id=context.get("companionId"),
@@ -189,6 +215,14 @@ def validate_portal_response(
         return None, "resident_mismatch"
     if str(body.get("informationType") or "") != str(context["informationType"]):
         return None, "information_type_mismatch"
+    expected_metric = context.get("metric")
+    if expected_metric:
+        got_metric = body.get("metric")
+        facts = body.get("facts") if isinstance(body.get("facts"), dict) else {}
+        if got_metric in (None, ""):
+            got_metric = facts.get("metric")
+        if str(got_metric or "") != str(expected_metric):
+            return None, "metric_mismatch"
     expires = _parse_z(str(context.get("expiration")))
     current = now or _now()
     if expires is not None and current > expires:
@@ -199,11 +233,12 @@ def validate_portal_response(
     status = str(body.get("status") or "")
     if status == "unavailable":
         return body, "unavailable"
+    if status == "unauthorized":
+        return body, "unauthorized"
+    if status == "expired":
+        return body, "expired"
     if status != "ok":
         return None, "api_failure"
-    spoken = body.get("spoken")
-    if not isinstance(spoken, str) or not spoken.strip():
-        return None, "empty_report"
     return body, None
 
 
@@ -215,6 +250,31 @@ def speech_for_failure(reason: str | None) -> str:
     return UNAVAILABLE_SPEECH
 
 
+def _result(
+    *,
+    status: str,
+    reason: str,
+    spoken: str,
+    context: dict[str, Any],
+    session_connected: bool,
+    adapter: str,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "status": status,
+        "reason": reason,
+        "posted": adapter == "http",
+        "adapter": adapter,
+        "message": spoken,
+        "context": _public_context(context),
+        "speak": session_connected and bool(spoken),
+        "duplicateSpeech": False,
+    }
+    if extra:
+        payload.update(extra)
+    return payload
+
+
 async def execute_portal_information_request(
     db: AsyncSession,
     *,
@@ -224,6 +284,9 @@ async def execute_portal_information_request(
     agent_type: str | None = None,
     session_connected: bool = True,
     dry_run: bool = False,
+    metric: str | None = None,
+    sensor_type: str | None = None,
+    device_id: str | None = None,
 ) -> dict[str, Any]:
     context = await build_request_context(
         db,
@@ -231,97 +294,95 @@ async def execute_portal_information_request(
         information_type=information_type,
         session_id=session_id,
         agent_type=agent_type,
+        metric=metric,
+        sensor_type=sensor_type,
+        device_id=device_id,
     )
+    adapter = "http" if portal_information_execute_enabled() else "mock"
     if not context.get("mapped"):
         spoken = UNAUTHORIZED_SPEECH
         await _store_request(db, context, status="unauthorized", spoken=spoken, response={"reason": "mapping_unverified"})
-        return {
-            "status": "unauthorized",
-            "reason": "mapping_unverified",
-            "posted": False,
-            "adapter": "mock",
-            "message": spoken,
-            "context": _public_context(context),
-            "speak": session_connected,
-            "duplicateSpeech": False,
-        }
+        return _result(
+            status="unauthorized",
+            reason="mapping_unverified",
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter=adapter,
+        )
     if dry_run:
         await _store_request(db, context, status="held", response={"reason": "dry_run"})
-        return {
-            "status": "held",
-            "reason": "dry_run",
-            "posted": False,
-            "adapter": "mock",
-            "message": "",
-            "context": _public_context(context),
-            "speak": False,
-            "duplicateSpeech": False,
-        }
+        return _result(
+            status="held",
+            reason="dry_run",
+            spoken="",
+            context=context,
+            session_connected=False,
+            adapter=adapter,
+        )
 
     payload = bridgingcare_request_payload(context)
-    # Mock adapter only. Never POST to a live Portal endpoint.
-    http_status, raw_body, error = await mock_portal_information(payload)
+    if adapter == "http":
+        http_status, raw_body, error = await post_portal_information(payload)
+    else:
+        # Mock adapter only. Never POST to a live Portal endpoint.
+        http_status, raw_body, error = await mock_portal_information(payload)
+        adapter = "mock"
+
     expires = _parse_z(str(context.get("expiration")))
     if expires is not None and _now() > expires:
         spoken = EXPIRED_SPEECH
         await _store_request(db, context, status="expired", spoken=spoken, response={"reason": "expired"})
-        return {
-            "status": "expired",
-            "reason": "expired",
-            "posted": False,
-            "adapter": "mock",
-            "message": spoken,
-            "context": _public_context(context),
-            "speak": session_connected,
-            "duplicateSpeech": False,
-        }
-    if error in {"unavailable", "disconnect", "timeout", "network"}:
+        return _result(
+            status="expired",
+            reason="expired",
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter=adapter,
+        )
+    if error in {"unavailable", "disconnect", "timeout", "network", "rate_limited", "live_disabled", "no_ingest_url"}:
         spoken = UNAVAILABLE_SPEECH
+        status = "unavailable" if error != "disconnect" else "disconnect"
         await _store_request(
             db,
             context,
-            status="unavailable" if error != "disconnect" else "disconnect",
+            status=status,
             spoken=spoken,
             response={"reason": error, "httpStatus": http_status},
         )
-        return {
-            "status": "unavailable" if error != "disconnect" else "disconnect",
-            "reason": error,
-            "posted": False,
-            "adapter": "mock",
-            "message": spoken,
-            "context": _public_context(context),
-            "speak": session_connected,
-            "duplicateSpeech": False,
-        }
-    if error == "http_401" or http_status == 401:
+        return _result(
+            status=status,
+            reason=error,
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter=adapter,
+        )
+    if error == "http_401" or http_status in {401, 403}:
         spoken = UNAUTHORIZED_SPEECH
         await _store_request(db, context, status="unauthorized", spoken=spoken, response={"reason": "unauthorized"})
-        return {
-            "status": "unauthorized",
-            "reason": "unauthorized",
-            "posted": False,
-            "adapter": "mock",
-            "message": spoken,
-            "context": _public_context(context),
-            "speak": session_connected,
-            "duplicateSpeech": False,
-        }
+        return _result(
+            status="unauthorized",
+            reason="unauthorized",
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter=adapter,
+        )
 
     parsed, parse_error = parse_adapter_body(raw_body)
     if parse_error:
         spoken = UNAVAILABLE_SPEECH
         await _store_request(db, context, status="failed", spoken=spoken, response={"reason": parse_error})
-        return {
-            "status": "failed",
-            "reason": parse_error,
-            "posted": False,
-            "adapter": "mock",
-            "message": spoken,
-            "context": _public_context(context),
-            "speak": session_connected,
-            "duplicateSpeech": False,
-        }
+        return _result(
+            status="failed",
+            reason=parse_error,
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter=adapter,
+        )
 
     valid, reason = validate_portal_response(parsed, context)
     if reason:
@@ -329,22 +390,31 @@ async def execute_portal_information_request(
         await _store_request(
             db,
             context,
-            status="failed" if reason not in {"unavailable", "expired"} else reason,
+            status="failed" if reason not in {"unavailable", "expired", "unauthorized"} else reason,
             spoken=spoken,
             response={"reason": reason, "body": parsed or {}},
         )
-        return {
-            "status": "failed" if reason not in {"unavailable", "expired"} else reason,
-            "reason": reason,
-            "posted": False,
-            "adapter": "mock",
-            "message": spoken,
-            "context": _public_context(context),
-            "speak": session_connected,
-            "duplicateSpeech": False,
-        }
+        return _result(
+            status="failed" if reason not in {"unavailable", "expired", "unauthorized"} else reason,
+            reason=reason,
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter=adapter,
+        )
 
-    spoken = str(valid.get("spoken") or "").strip()[:500]
+    spoken, speech_error = speech_from_validated_response(valid or {}, metric=context.get("metric"))
+    if speech_error or not spoken:
+        spoken = UNAVAILABLE_SPEECH
+        await _store_request(db, context, status="failed", spoken=spoken, response={"reason": speech_error or "empty_report"})
+        return _result(
+            status="failed",
+            reason=speech_error or "empty_report",
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter=adapter,
+        )
     speak = bool(session_connected)
     await _store_request(
         db,
@@ -354,19 +424,19 @@ async def execute_portal_information_request(
         response=valid,
         speech_delivered=speak,
     )
-    return {
-        "status": "completed",
-        "reason": "reported",
-        "posted": False,
-        "adapter": "mock",
-        "message": spoken,
-        "facts": valid.get("facts") or {},
-        "context": _public_context(context),
-        "speak": speak,
-        "duplicateSpeech": False,
-        "originAgentId": context["agentId"],
-        "originSessionId": context.get("conversationSessionId"),
-    }
+    return _result(
+        status="completed",
+        reason="reported",
+        spoken=spoken,
+        context=context,
+        session_connected=session_connected,
+        adapter=adapter,
+        extra={
+            "facts": (valid or {}).get("facts") or {},
+            "originAgentId": context["agentId"],
+            "originSessionId": context.get("conversationSessionId"),
+        },
+    )
 
 
 async def replay_or_suppress_duplicate(
@@ -417,6 +487,9 @@ def _public_context(context: dict[str, Any]) -> dict[str, Any]:
         "agentType": context.get("agentType"),
         "conversationSessionId": context.get("conversationSessionId"),
         "informationType": context.get("informationType"),
+        "metric": context.get("metric"),
+        "sensorType": context.get("sensorType"),
+        "deviceId": context.get("deviceId"),
         "timestamp": context.get("timestamp"),
         "expiration": context.get("expiration"),
     }

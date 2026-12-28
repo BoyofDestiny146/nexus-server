@@ -175,13 +175,17 @@ async def library_meta(
             "portal_information_request",
         ],
         "portalInformationTypes": [
-            "next_appointment",
-            "daily_schedule",
             "latest_sensor_measurement",
             "caregiver_assignment",
-            "reminders",
         ],
-        "portalInformationTypesProvisional": True,
+        "portalInformationTypesProvisional": False,
+        "portalSensorTypes": ["jstyle", "bio_ev", "homey"],
+        "portalMetrics": {
+            "jstyle": ["heartRate", "bloodPressure", "spo2", "skinTemperature", "hrv", "steps", "activity"],
+            "bio_ev": ["briefTemperature", "briefHumidity", "sensorTemperature", "activityStatus", "fallDetected"],
+            "homey": ["measurement", "activity"],
+        },
+        "portalMetricsPendingHenry": True,
         "futureActionTypes": ["external_integration"],
     }
 

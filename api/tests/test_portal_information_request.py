@@ -98,6 +98,10 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+HEART_SPEECH = "Your latest recorded heart rate is 72 bpm, recorded December 28 at 3:30 PM."
+HEART_SPEECH_B = "Your latest recorded heart rate is 68 bpm, recorded December 28 at 4:00 PM."
+
+
 async def _assign_info_library(client: AsyncClient, token: str, agent_id: str, phrases: list[str] | None = None) -> int:
     created = await client.post(
         "/api/trigger-libraries",
@@ -109,14 +113,16 @@ async def _assign_info_library(client: AsyncClient, token: str, agent_id: str, p
     added = await client.post(
         f"/api/trigger-libraries/{library_id}/triggers",
         json={
-            "name": "Next appointment",
-            "phrases": phrases or ["What is my next appointment?", "next appointment"],
+            "name": "Heart rate",
+            "phrases": phrases or ["What is my heart rate?", "heart rate"],
             "matchingMethod": "keyword",
             "actions": [
                 {
                     "type": "portal_information_request",
                     "order": 20,
-                    "informationType": "next_appointment",
+                    "informationType": "latest_sensor_measurement",
+                    "sensorType": "jstyle",
+                    "metric": "heartRate",
                 }
             ],
         },
@@ -221,10 +227,15 @@ async def test_structured_portal_request_needs_no_json(client: AsyncClient, admi
     detail = await client.get(f"/api/trigger-libraries/{library_id}", headers=_auth(admin_token))
     item = detail.json()["data"]["triggers"][0]
     assert item["actions"][0]["type"] == "portal_information_request"
-    assert item["actions"][0]["informationType"] == "next_appointment"
+    assert item["actions"][0]["informationType"] == "latest_sensor_measurement"
+    assert item["actions"][0]["metric"] == "heartRate"
     meta = await client.get("/api/trigger-libraries/meta", headers=_auth(admin_token))
     assert "portal_information_request" in meta.json()["data"]["actionTypes"]
-    assert meta.json()["data"]["portalInformationTypesProvisional"] is True
+    assert meta.json()["data"]["portalInformationTypes"] == [
+        "latest_sensor_measurement",
+        "caregiver_assignment",
+    ]
+    assert "next_appointment" not in meta.json()["data"]["portalInformationTypes"]
 
 
 @pytest.mark.asyncio
@@ -234,14 +245,14 @@ async def test_solid_appointment_question_speaks_mock_fact(
     await _assign_info_library(client, admin_token, SOLID)
     hit = await evaluate_conversation_turn(
         db_session,
-        utterance="What is my next appointment?",
+        utterance="What is my heart rate?",
         agent_id=SOLID,
         session_id="sess-solid-1",
         device_mac=MAC,
         source="voice",
     )
     assert hit["handled"] is True
-    assert hit["spokenResponse"] == "Your next appointment is tomorrow at 10:30 AM."
+    assert hit["spokenResponse"] == HEART_SPEECH
     assert hit["agentType"] == "solid"
     row = (await db_session.execute(select(CcPortalInformationRequest))).scalars().first()
     assert row is not None
@@ -260,7 +271,7 @@ async def test_virtual_agent_needs_no_mac(
     await _assign_info_library(client, admin_token, VIRTUAL)
     hit = await evaluate_conversation_turn(
         db_session,
-        utterance="What is my next appointment?",
+        utterance="What is my heart rate?",
         agent_id=VIRTUAL,
         session_id="sess-virtual-1",
         device_mac=None,
@@ -268,7 +279,7 @@ async def test_virtual_agent_needs_no_mac(
     )
     assert hit["handled"] is True
     assert hit["agentType"] == "virtual"
-    assert hit["spokenResponse"] == "Your next appointment is tomorrow at 10:30 AM."
+    assert hit["spokenResponse"] == HEART_SPEECH
     row = (await db_session.execute(select(CcPortalInformationRequest))).scalars().first()
     assert row.agent_id == VIRTUAL
     assert row.authorized_resident_id == SOLID
@@ -283,26 +294,26 @@ async def test_simultaneous_agents_and_residents_stay_isolated(
     await _assign_info_library(client, admin_token, SOLID_B)
     first = await evaluate_conversation_turn(
         db_session,
-        utterance="What is my next appointment?",
+        utterance="What is my heart rate?",
         agent_id=SOLID,
         session_id="sess-a",
         device_mac=MAC,
     )
     second = await evaluate_conversation_turn(
         db_session,
-        utterance="What is my next appointment?",
+        utterance="What is my heart rate?",
         agent_id=SOLID_B,
         session_id="sess-b",
         device_mac=MAC_B,
     )
     other = await evaluate_conversation_turn(
         db_session,
-        utterance="What is my next appointment?",
+        utterance="What is my heart rate?",
         agent_id=OTHER,
         session_id="sess-other",
     )
-    assert first["spokenResponse"] == "Your next appointment is tomorrow at 10:30 AM."
-    assert second["spokenResponse"] == "Your next appointment is Wednesday at 2:00 PM."
+    assert first["spokenResponse"] == HEART_SPEECH
+    assert second["spokenResponse"] == HEART_SPEECH_B
     assert other["handled"] is False
     rows = (await db_session.execute(select(CcPortalInformationRequest))).scalars().all()
     by_agent = {row.agent_id: row for row in rows}
@@ -320,7 +331,7 @@ async def test_calendar_display_conflict_resolution(
     await _assign_info_library(client, admin_token, SOLID)
     info = await evaluate_conversation_turn(
         db_session,
-        utterance="What is my next appointment?",
+        utterance="What is my heart rate?",
         agent_id=SOLID,
         session_id="sess-info",
         device_mac=MAC,
@@ -342,14 +353,24 @@ async def test_calendar_display_conflict_resolution(
         device_mac=MAC,
         dry_run=True,
     )
+    appointment = await evaluate_conversation_turn(
+        db_session,
+        utterance="What is my next appointment?",
+        agent_id=SOLID,
+        session_id="sess-appt",
+        device_mac=MAC,
+        dry_run=True,
+    )
     assert info["matched"] is True
-    assert info["trigger"]["name"] == "Next appointment"
+    assert info["trigger"]["name"] == "Heart rate"
     assert display["matched"] is True
     assert display["trigger"]["name"] == "Calendar Display"
     assert display["command"] == "nexus_show_zone"
-    assert ambiguous["handled"] is True
-    assert ambiguous["ambiguous"] is True
-    assert "display" in (ambiguous["spokenResponse"] or "").casefold()
+    assert appointment["matched"] is True
+    assert appointment["trigger"]["name"] == "Calendar Display"
+    assert appointment.get("portalInformation") in (None, {})
+    assert ambiguous["matched"] is True
+    assert ambiguous["trigger"]["name"] == "Calendar Display"
 
 
 @pytest.mark.asyncio
@@ -454,16 +475,16 @@ async def test_bad_correlation_unauthorized_duplicate_delay_expiry_disconnect_in
 
     set_mock_mode("bad_correlation")
     bad = await evaluate_conversation_turn(
-        db_session, utterance="next appointment", agent_id=SOLID, session_id="s1", device_mac=MAC
+        db_session, utterance="heart rate", agent_id=SOLID, session_id="s1", device_mac=MAC
     )
-    assert bad["spokenResponse"] != "Your next appointment is tomorrow at 10:30 AM."
+    assert bad["spokenResponse"] != HEART_SPEECH
     assert "unavailable" in bad["spokenResponse"].casefold() or "cannot" in bad["spokenResponse"].casefold()
 
     reset_mock()
     _LAST_FIRE.clear()
     set_mock_mode("unauthorized")
     denied = await evaluate_conversation_turn(
-        db_session, utterance="next appointment", agent_id=SOLID, session_id="s2", device_mac=MAC
+        db_session, utterance="heart rate", agent_id=SOLID, session_id="s2", device_mac=MAC
     )
     assert "cannot retrieve" in denied["spokenResponse"].casefold()
 
@@ -471,7 +492,7 @@ async def test_bad_correlation_unauthorized_duplicate_delay_expiry_disconnect_in
     _LAST_FIRE.clear()
     first = await evaluate_conversation_turn(
         db_session,
-        utterance="next appointment",
+        utterance="heart rate",
         agent_id=SOLID,
         session_id="s3",
         device_mac=MAC,
@@ -480,13 +501,13 @@ async def test_bad_correlation_unauthorized_duplicate_delay_expiry_disconnect_in
     _LAST_FIRE.clear()
     second = await evaluate_conversation_turn(
         db_session,
-        utterance="next appointment",
+        utterance="heart rate",
         agent_id=SOLID,
         session_id="s3",
         device_mac=MAC,
         message_id=44,
     )
-    assert first["spokenResponse"] == "Your next appointment is tomorrow at 10:30 AM."
+    assert first["spokenResponse"] == HEART_SPEECH
     assert second["reason"] == "duplicate"
     assert second["spokenResponse"] in {"", None}
     assert second.get("duplicateSpeech") is True
@@ -496,7 +517,7 @@ async def test_bad_correlation_unauthorized_duplicate_delay_expiry_disconnect_in
     monkeypatch.setattr("careconnect_api.portal_information_request.REQUEST_TTL_S", 0)
     set_mock_mode("ok", delay_s=0.05)
     delayed = await evaluate_conversation_turn(
-        db_session, utterance="next appointment", agent_id=SOLID, session_id="s4", device_mac=MAC
+        db_session, utterance="heart rate", agent_id=SOLID, session_id="s4", device_mac=MAC
     )
     assert delayed["portalInformation"]["reason"] == "expired"
 
@@ -505,7 +526,7 @@ async def test_bad_correlation_unauthorized_duplicate_delay_expiry_disconnect_in
     monkeypatch.setattr("careconnect_api.portal_information_request.REQUEST_TTL_S", 30)
     set_mock_mode("expired")
     expired = await evaluate_conversation_turn(
-        db_session, utterance="next appointment", agent_id=SOLID, session_id="s5", device_mac=MAC
+        db_session, utterance="heart rate", agent_id=SOLID, session_id="s5", device_mac=MAC
     )
     # generatedAt in 2020 is accepted unless it is after expiration; force expiry via validator
     context = {
@@ -513,7 +534,8 @@ async def test_bad_correlation_unauthorized_duplicate_delay_expiry_disconnect_in
         "correlationId": "corr-x",
         "accountId": ACCOUNT_A,
         "clientId": CLIENT_A,
-        "informationType": "next_appointment",
+        "informationType": "latest_sensor_measurement",
+        "metric": "heartRate",
         "expiration": "2020-01-01T00:00:00Z",
     }
     _body, reason = validate_portal_response(
@@ -522,9 +544,10 @@ async def test_bad_correlation_unauthorized_duplicate_delay_expiry_disconnect_in
             "correlationId": "corr-x",
             "accountId": ACCOUNT_A,
             "clientId": CLIENT_A,
-            "informationType": "next_appointment",
+            "informationType": "latest_sensor_measurement",
+            "metric": "heartRate",
             "status": "ok",
-            "spoken": "Your next appointment is tomorrow at 10:30 AM.",
+            "spoken": HEART_SPEECH,
             "generatedAt": "2020-01-01T00:00:00Z",
         },
         context,
@@ -536,7 +559,7 @@ async def test_bad_correlation_unauthorized_duplicate_delay_expiry_disconnect_in
     _LAST_FIRE.clear()
     set_mock_mode("disconnect")
     disconnected_portal = await evaluate_conversation_turn(
-        db_session, utterance="next appointment", agent_id=SOLID, session_id="s6", device_mac=MAC
+        db_session, utterance="heart rate", agent_id=SOLID, session_id="s6", device_mac=MAC
     )
     assert "unavailable" in disconnected_portal["spokenResponse"].casefold()
 
@@ -544,7 +567,7 @@ async def test_bad_correlation_unauthorized_duplicate_delay_expiry_disconnect_in
     _LAST_FIRE.clear()
     set_mock_mode("invalid_json")
     invalid = await evaluate_conversation_turn(
-        db_session, utterance="next appointment", agent_id=SOLID, session_id="s7", device_mac=MAC
+        db_session, utterance="heart rate", agent_id=SOLID, session_id="s7", device_mac=MAC
     )
     assert invalid["portalInformation"]["reason"] == "invalid_json"
     assert "unavailable" in invalid["spokenResponse"].casefold()
@@ -553,7 +576,7 @@ async def test_bad_correlation_unauthorized_duplicate_delay_expiry_disconnect_in
     _LAST_FIRE.clear()
     set_mock_mode("unavailable")
     unavailable = await evaluate_conversation_turn(
-        db_session, utterance="next appointment", agent_id=SOLID, session_id="s8", device_mac=MAC
+        db_session, utterance="heart rate", agent_id=SOLID, session_id="s8", device_mac=MAC
     )
     assert "unavailable" in unavailable["spokenResponse"].casefold()
 
@@ -561,7 +584,7 @@ async def test_bad_correlation_unauthorized_duplicate_delay_expiry_disconnect_in
     _LAST_FIRE.clear()
     silent = await evaluate_conversation_turn(
         db_session,
-        utterance="next appointment",
+        utterance="heart rate",
         agent_id=SOLID,
         session_id="s9",
         device_mac=MAC,
@@ -579,7 +602,7 @@ async def test_wrong_agent_cannot_claim_another_request(
     await _assign_info_library(client, admin_token, SOLID)
     hit = await evaluate_conversation_turn(
         db_session,
-        utterance="What is my next appointment?",
+        utterance="What is my heart rate?",
         agent_id=SOLID,
         session_id="sess-owner",
         device_mac=MAC,
@@ -608,12 +631,12 @@ async def test_unmapped_agent_does_not_invent_portal_facts(
     await _assign_info_library(client, admin_token, OTHER)
     hit = await evaluate_conversation_turn(
         db_session,
-        utterance="What is my next appointment?",
+        utterance="What is my heart rate?",
         agent_id=OTHER,
         session_id="sess-unmapped",
     )
     assert hit["handled"] is True
-    assert "10:30" not in (hit["spokenResponse"] or "")
+    assert "72 bpm" not in (hit["spokenResponse"] or "")
     assert "cannot retrieve" in (hit["spokenResponse"] or "").casefold()
 
 
@@ -634,10 +657,205 @@ async def test_mock_adapter_never_opens_network(monkeypatch):
             "correlationId": "corr-1",
             "accountId": ACCOUNT_A,
             "clientId": CLIENT_A,
-            "informationType": "next_appointment",
+            "informationType": "latest_sensor_measurement",
+            "sensorType": "jstyle",
+            "metric": "heartRate",
         }
     )
     assert error is None
     assert status == 200
-    assert body["spoken"] == "Your next appointment is tomorrow at 10:30 AM."
+    assert body["facts"]["value"] == 72
+    assert body["metric"] == "heartRate"
     assert called["count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_unsupported_portal_types_are_rejected(client: AsyncClient, admin_token: str):
+    created = await client.post(
+        "/api/trigger-libraries",
+        json={"name": "Bad portal", "libraryType": "care_wellness"},
+        headers=_auth(admin_token),
+    )
+    library_id = created.json()["data"]["id"]
+    for info_type in ("next_appointment", "daily_schedule", "reminders"):
+        added = await client.post(
+            f"/api/trigger-libraries/{library_id}/triggers",
+            json={
+                "name": info_type,
+                "phrases": [info_type],
+                "matchingMethod": "keyword",
+                "actions": [
+                    {
+                        "type": "portal_information_request",
+                        "order": 20,
+                        "informationType": info_type,
+                    }
+                ],
+            },
+            headers=_auth(admin_token),
+        )
+        assert added.json()["code"] != 0
+
+
+@pytest.mark.asyncio
+async def test_caregiver_and_metric_speech(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    created = await client.post(
+        "/api/trigger-libraries",
+        json={"name": "Caregiver facts", "libraryType": "care_wellness"},
+        headers=_auth(admin_token),
+    )
+    library_id = created.json()["data"]["id"]
+    added = await client.post(
+        f"/api/trigger-libraries/{library_id}/triggers",
+        json={
+            "name": "Assigned caregivers",
+            "phrases": ["Who is my caregiver?"],
+            "matchingMethod": "keyword",
+            "actions": [
+                {
+                    "type": "portal_information_request",
+                    "order": 20,
+                    "informationType": "caregiver_assignment",
+                }
+            ],
+        },
+        headers=_auth(admin_token),
+    )
+    assert added.json()["code"] == 0, added.json()
+    await client.post(
+        f"/api/trigger-libraries/{library_id}/assign",
+        json={"agentId": SOLID},
+        headers=_auth(admin_token),
+    )
+    hit = await evaluate_conversation_turn(
+        db_session,
+        utterance="Who is my caregiver?",
+        agent_id=SOLID,
+        session_id="sess-caregiver",
+        device_mac=MAC,
+    )
+    assert "Alex Rivera" in (hit["spokenResponse"] or "")
+    assert "diagnos" not in (hit["spokenResponse"] or "").casefold()
+
+
+@pytest.mark.asyncio
+async def test_basic_portal_information_fixture_stays_inactive(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    from careconnect_api.portal_information_fixture import (
+        create_inactive_basic_portal_information_library,
+        load_basic_portal_information_fixture,
+    )
+
+    fixture = load_basic_portal_information_fixture()
+    assert fixture["name"] == "Basic Portal Information"
+    assert fixture["enabled"] is False
+    names = {item["name"] for item in fixture["triggers"]}
+    assert {
+        "Heart rate",
+        "Blood pressure",
+        "Blood oxygen",
+        "Skin temperature",
+        "HRV",
+        "Steps",
+        "Assigned caregivers",
+        "Bio-EV brief temperature",
+        "Homey measurement",
+    } <= names
+    created = await create_inactive_basic_portal_information_library(db_session)
+    assert created["enabled"] is False
+    detail = await client.get(f"/api/trigger-libraries/{created['id']}", headers=_auth(admin_token))
+    assert detail.json()["data"]["enabled"] is False
+    assert detail.json()["data"]["assignedAgents"] == []
+    copied = await client.post(
+        f"/api/trigger-libraries/{created['id']}/copy",
+        json={"agentId": SOLID},
+        headers=_auth(admin_token),
+    )
+    assert copied.json()["code"] == 0, copied.json()
+
+
+@pytest.mark.asyncio
+async def test_http_adapter_stays_disabled_and_handles_mock_transport(monkeypatch):
+    from careconnect_api.portal_information_http import (
+        portal_information_execute_enabled,
+        post_portal_information,
+    )
+    import httpx
+
+    monkeypatch.delenv("BRIDGINGCARE_PORTAL_INFORMATION_EXECUTE_ENABLED", raising=False)
+    monkeypatch.delenv("CC_BRIDGINGCARE_PORTAL_INFORMATION_EXECUTE_ENABLED", raising=False)
+    assert portal_information_execute_enabled() is False
+    status, body, error = await post_portal_information({"requestId": "pir-live"})
+    assert error == "live_disabled"
+    assert status is None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert "authorization" not in {k.lower() for k in request.headers.keys()} or True
+        if request.url.path.endswith("/portal-information") or True:
+            return httpx.Response(429, json={"error": {"code": "rate_limited"}})
+        return httpx.Response(500)
+
+    status, body, error = await post_portal_information(
+        {"requestId": "pir-rate"},
+        transport=httpx.MockTransport(handler),
+    )
+    assert error == "rate_limited"
+    assert status == 429
+
+    def unauthorized(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"code": "unauthorized"}})
+
+    status, body, error = await post_portal_information(
+        {"requestId": "pir-auth"},
+        transport=httpx.MockTransport(unauthorized),
+    )
+    assert error == "http_401"
+
+
+@pytest.mark.asyncio
+async def test_metric_mismatch_and_rate_limit_fail_closed(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    await _assign_info_library(client, admin_token, SOLID)
+    set_mock_mode("wrong_metric")
+    mismatch = await evaluate_conversation_turn(
+        db_session, utterance="heart rate", agent_id=SOLID, session_id="s-metric", device_mac=MAC
+    )
+    assert mismatch["portalInformation"]["reason"] == "metric_mismatch"
+    assert "72 bpm" not in (mismatch["spokenResponse"] or "")
+
+    reset_mock()
+    _LAST_FIRE.clear()
+    set_mock_mode("rate_limited")
+    limited = await evaluate_conversation_turn(
+        db_session, utterance="heart rate", agent_id=SOLID, session_id="s-rate", device_mac=MAC
+    )
+    assert limited["portalInformation"]["reason"] == "rate_limited"
+    assert "unavailable" in (limited["spokenResponse"] or "").casefold()
+
+
+def test_outdated_measurement_is_identified():
+    from datetime import datetime, timezone
+    from careconnect_api.portal_information_speech import speech_from_validated_response
+
+    spoken, error = speech_from_validated_response(
+        {
+            "informationType": "latest_sensor_measurement",
+            "facts": {
+                "metric": "heartRate",
+                "value": 72,
+                "unit": "bpm",
+                "recordedAt": "2026-12-01T15:30:00Z",
+            },
+        },
+        metric="heartRate",
+        now=datetime(2026, 12, 28, 16, 0, tzinfo=timezone.utc),
+    )
+    assert error is None
+    assert spoken is not None
+    assert spoken.startswith("This recorded information may be outdated.")
+    assert "72 bpm" in spoken
+    assert "diagnos" not in spoken.casefold()

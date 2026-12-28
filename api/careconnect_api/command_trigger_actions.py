@@ -5,6 +5,10 @@ import json
 from typing import Any
 
 from .command_trigger import INTEGRATION_REVEL, parse_arguments
+from .portal_information_metrics import (
+    SUPPORTED_INFORMATION_TYPES,
+    normalize_portal_selectors,
+)
 from .trigger_command_payload import default_trigger_arguments
 
 LIBRARY_DEVICE = "device_interaction"
@@ -32,13 +36,7 @@ CONDITIONS = ("always", "after_assessment", "min_severity")
 
 DEVICE_ACTIONS = {ACTION_SPOKEN, ACTION_DEVICE}
 CARE_ACTIONS = {ACTION_SPOKEN, ACTION_ASSESSMENT, ACTION_NOTIFY, ACTION_PORTAL, ACTION_PORTAL_REQUEST}
-PROVISIONAL_INFORMATION_TYPES = (
-    "next_appointment",
-    "daily_schedule",
-    "latest_sensor_measurement",
-    "caregiver_assignment",
-    "reminders",
-)
+PROVISIONAL_INFORMATION_TYPES = SUPPORTED_INFORMATION_TYPES
 
 
 def parse_library_type(raw: Any) -> str:
@@ -189,10 +187,19 @@ def normalize_actions(
             action["knowledgeBaseIds"] = clean_ids
             action["question"] = _text(raw.get("question"), 240)
         elif action_type == ACTION_PORTAL_REQUEST:
-            info_type = _text(raw.get("informationType") or raw.get("information_type"), 64)
-            if info_type not in PROVISIONAL_INFORMATION_TYPES:
-                raise ValueError("information type must be a provisional Portal category")
-            action["informationType"] = info_type
+            selectors = normalize_portal_selectors(
+                information_type=raw.get("informationType") or raw.get("information_type"),
+                metric=raw.get("metric"),
+                sensor_type=raw.get("sensorType") or raw.get("sensor_type"),
+                device_id=raw.get("deviceId") or raw.get("device_id"),
+            )
+            action["informationType"] = selectors["informationType"]
+            if selectors.get("metric"):
+                action["metric"] = selectors["metric"]
+            if selectors.get("sensorType"):
+                action["sensorType"] = selectors["sensorType"]
+            if selectors.get("deviceId"):
+                action["deviceId"] = selectors["deviceId"]
         cleaned.append(action)
     cleaned.sort(key=lambda item: int(item["order"]))
     if library_type == LIBRARY_CARE and not any(

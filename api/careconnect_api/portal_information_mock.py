@@ -1,7 +1,7 @@
 """Reusable mock BridgingCare adapter for Portal information requests.
 
-Until BridgingCare Henry agrees the live contract, Nexus never POSTs these
-requests to a Portal endpoint. Synthetic data only. No live resident facts.
+Live Portal POST stays disabled. Synthetic data only. No live resident facts.
+Supported types: latest_sensor_measurement and caregiver_assignment.
 """
 from __future__ import annotations
 
@@ -11,13 +11,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any
 
-PROVISIONAL_CATEGORIES = (
-    "next_appointment",
-    "daily_schedule",
-    "latest_sensor_measurement",
-    "caregiver_assignment",
-    "reminders",
-)
+from .portal_information_metrics import SUPPORTED_INFORMATION_TYPES
 
 # Test harness controls. Production code leaves these at defaults.
 MOCK_MODE = "ok"
@@ -26,55 +20,93 @@ MOCK_RAW_BODY: str | None = None
 
 # Synthetic residents. Keys are BridgingCare accountId + clientId from the
 # verified map, never Nexus organization id and never a model-supplied id.
-SYNTHETIC_FACTS: dict[tuple[str, str], dict[str, dict[str, Any]]] = {
+SYNTHETIC_FACTS: dict[tuple[str, str], dict[str, Any]] = {
     (
         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
     ): {
-        "next_appointment": {
-            "spoken": "Your next appointment is tomorrow at 10:30 AM.",
-            "facts": {"when": "tomorrow", "time": "10:30 AM", "title": "Clinic visit"},
-        },
-        "daily_schedule": {
-            "spoken": "Today you have breakfast at 8:00 AM and a walk at 3:00 PM.",
-            "facts": {"items": ["breakfast 8:00 AM", "walk 3:00 PM"]},
-        },
-        "latest_sensor_measurement": {
-            "spoken": "Your latest recorded measurement is a synthetic reading from this morning.",
-            "facts": {"kind": "synthetic", "recorded": "this morning"},
-        },
         "caregiver_assignment": {
-            "spoken": "Your assigned caregiver today is the synthetic day nurse.",
-            "facts": {"caregiver": "synthetic day nurse"},
+            "facts": {
+                "caregivers": ["Alex Rivera"],
+                "recordedAt": "2026-12-28T14:00:00Z",
+            }
         },
-        "reminders": {
-            "spoken": "You have one reminder: take a walk at 3:00 PM.",
-            "facts": {"items": ["take a walk at 3:00 PM"]},
+        "metrics": {
+            ("jstyle", "heartRate"): {
+                "value": 72,
+                "unit": "bpm",
+                "recordedAt": "2026-12-28T15:30:00Z",
+            },
+            ("jstyle", "bloodPressure"): {
+                "systolic": 120,
+                "diastolic": 80,
+                "value": "120/80",
+                "unit": "mmHg",
+                "recordedAt": "2026-12-28T15:30:00Z",
+            },
+            ("jstyle", "spo2"): {
+                "value": 97,
+                "unit": "%",
+                "recordedAt": "2026-12-28T15:30:00Z",
+            },
+            ("jstyle", "skinTemperature"): {
+                "value": 36.5,
+                "unit": "°C",
+                "recordedAt": "2026-12-28T15:30:00Z",
+            },
+            ("jstyle", "hrv"): {
+                "value": 45,
+                "unit": "ms",
+                "recordedAt": "2026-12-28T15:30:00Z",
+            },
+            ("jstyle", "steps"): {
+                "value": 1250,
+                "unit": "steps",
+                "recordedAt": "2026-12-28T15:30:00Z",
+            },
+            ("jstyle", "activity"): {
+                "value": "walk",
+                "recordedAt": "2026-12-28T15:00:00Z",
+            },
+            ("bio_ev", "briefTemperature"): {
+                "value": 98.1,
+                "unit": "°F",
+                "recordedAt": "2026-12-28T15:10:00Z",
+            },
+            ("homey", "measurement"): {
+                "value": 21.4,
+                "unit": "°C",
+                "recordedAt": "2026-12-28T15:05:00Z",
+            },
+            ("homey", "activity"): {
+                "value": "motion",
+                "recordedAt": "2026-12-28T15:05:00Z",
+            },
         },
     },
     (
         "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
         "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
     ): {
-        "next_appointment": {
-            "spoken": "Your next appointment is Wednesday at 2:00 PM.",
-            "facts": {"when": "Wednesday", "time": "2:00 PM", "title": "Therapy"},
-        },
-        "daily_schedule": {
-            "spoken": "Today you have lunch at noon.",
-            "facts": {"items": ["lunch noon"]},
-        },
-        "latest_sensor_measurement": {
-            "spoken": "Your latest recorded measurement is a synthetic evening reading.",
-            "facts": {"kind": "synthetic", "recorded": "evening"},
-        },
         "caregiver_assignment": {
-            "spoken": "Your assigned caregiver today is the synthetic evening aide.",
-            "facts": {"caregiver": "synthetic evening aide"},
+            "facts": {
+                "caregivers": ["Jordan Lee"],
+                "recordedAt": "2026-12-28T14:00:00Z",
+            }
         },
-        "reminders": {
-            "spoken": "You have one reminder: rest after lunch.",
-            "facts": {"items": ["rest after lunch"]},
+        "metrics": {
+            ("jstyle", "heartRate"): {
+                "value": 68,
+                "unit": "bpm",
+                "recordedAt": "2026-12-28T16:00:00Z",
+            },
+            ("jstyle", "bloodPressure"): {
+                "systolic": 118,
+                "diastolic": 76,
+                "value": "118/76",
+                "unit": "mmHg",
+                "recordedAt": "2026-12-28T16:00:00Z",
+            },
         },
     },
 }
@@ -99,7 +131,7 @@ def _now_z() -> str:
 
 
 def build_success_response(request: dict[str, Any], facts: dict[str, Any]) -> dict[str, Any]:
-    return {
+    body = {
         "schemaVersion": "1.0",
         "requestId": request["requestId"],
         "correlationId": request["correlationId"],
@@ -108,9 +140,31 @@ def build_success_response(request: dict[str, Any], facts: dict[str, Any]) -> di
         "informationType": request["informationType"],
         "status": "ok",
         "generatedAt": _now_z(),
-        "spoken": facts["spoken"],
-        "facts": deepcopy(facts.get("facts") or {}),
+        "spoken": "",
+        "facts": deepcopy(facts),
         "error": None,
+    }
+    if request.get("metric"):
+        body["metric"] = request["metric"]
+        body["facts"]["metric"] = request["metric"]
+    if request.get("sensorType"):
+        body["sensorType"] = request["sensorType"]
+    return body
+
+
+def _unavailable(request: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "schemaVersion": "1.0",
+        "requestId": request.get("requestId"),
+        "correlationId": request.get("correlationId"),
+        "accountId": request.get("accountId"),
+        "clientId": request.get("clientId"),
+        "informationType": request.get("informationType"),
+        "status": "unavailable",
+        "generatedAt": _now_z(),
+        "spoken": "",
+        "facts": {},
+        "error": {"code": "unavailable", "message": "Portal information is unavailable."},
     }
 
 
@@ -127,39 +181,44 @@ async def mock_portal_information(request: dict[str, Any]) -> tuple[int | None, 
         return None, {}, "timeout"
     if mode == "unauthorized":
         return 401, {"error": {"code": "unauthorized", "message": "unauthorized"}}, "http_401"
+    if mode == "rate_limited":
+        return 429, {"error": {"code": "rate_limited", "message": "rate limited"}}, "rate_limited"
     if mode == "invalid_json":
         return 200, MOCK_RAW_BODY or "not-json", None
     if mode == "bad_correlation":
-        body = build_success_response(request, {"spoken": "Your next appointment is tomorrow at 10:30 AM.", "facts": {}})
+        body = build_success_response(request, {"value": 72, "unit": "bpm", "recordedAt": "2026-12-28T15:30:00Z"})
         body["correlationId"] = "corr-mismatch"
         return 200, body, None
     if mode == "wrong_resident":
-        body = build_success_response(request, {"spoken": "Your next appointment is tomorrow at 10:30 AM.", "facts": {}})
+        body = build_success_response(request, {"value": 72, "unit": "bpm", "recordedAt": "2026-12-28T15:30:00Z"})
         body["clientId"] = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
         return 200, body, None
+    if mode == "wrong_metric":
+        body = build_success_response(request, {"value": 72, "unit": "bpm", "recordedAt": "2026-12-28T15:30:00Z"})
+        body["metric"] = "spo2"
+        return 200, body, None
     if mode == "expired":
-        body = build_success_response(request, {"spoken": "Your next appointment is tomorrow at 10:30 AM.", "facts": {}})
+        body = build_success_response(request, {"value": 72, "unit": "bpm", "recordedAt": "2026-12-28T15:30:00Z"})
         body["generatedAt"] = "2020-01-01T00:00:00Z"
         return 200, body, None
+    if mode == "duplicate":
+        body = build_success_response(request, {"value": 72, "unit": "bpm", "recordedAt": "2026-12-28T15:30:00Z"})
+        return 200, body, None
 
+    info_type = str(request.get("informationType") or "")
+    if info_type not in SUPPORTED_INFORMATION_TYPES:
+        return 200, _unavailable(request), None
     key = (str(request.get("accountId") or ""), str(request.get("clientId") or ""))
     catalog = SYNTHETIC_FACTS.get(key) or {}
-    info_type = str(request.get("informationType") or "")
-    facts = catalog.get(info_type)
+    facts: dict[str, Any] | None = None
+    if info_type == "caregiver_assignment":
+        entry = catalog.get("caregiver_assignment") or {}
+        facts = entry.get("facts") if isinstance(entry, dict) else None
+    else:
+        metric_key = (str(request.get("sensorType") or ""), str(request.get("metric") or ""))
+        facts = (catalog.get("metrics") or {}).get(metric_key)
     if not facts:
-        return 200, {
-            "schemaVersion": "1.0",
-            "requestId": request.get("requestId"),
-            "correlationId": request.get("correlationId"),
-            "accountId": request.get("accountId"),
-            "clientId": request.get("clientId"),
-            "informationType": info_type,
-            "status": "unavailable",
-            "generatedAt": _now_z(),
-            "spoken": "",
-            "facts": {},
-            "error": {"code": "unavailable", "message": "Portal information is unavailable."},
-        }, None
+        return 200, _unavailable(request), None
     if MOCK_RAW_BODY is not None:
         return 200, MOCK_RAW_BODY, None
     return 200, build_success_response(request, facts), None

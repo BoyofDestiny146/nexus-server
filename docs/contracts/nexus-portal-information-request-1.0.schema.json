@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://nexus.warehouse-13.biz/contracts/nexus-portal-information-request-1.0.schema.json",
-  "title": "Nexus Portal information request (proposed, provisional)",
-  "description": "Proposed Nexus to BridgingCare request. Categories are provisional pending BridgingCare Henry. Nexus currently uses a mock adapter and does not POST this body to a live Portal endpoint. Existing assessment, escalation, and trigger-report contracts are unchanged.",
+  "title": "Nexus Portal information request",
+  "description": "Nexus to BridgingCare request. Supported types are latest_sensor_measurement and caregiver_assignment. Optional metric, sensorType, and deviceId selectors are pending Henry confirmation of the metric enum. Live POST stays disabled until Ted authorizes integration testing. Existing assessment, escalation, and trigger-report contracts are unchanged.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -26,13 +26,13 @@
     "informationType": {
       "type": "string",
       "enum": [
-        "next_appointment",
-        "daily_schedule",
         "latest_sensor_measurement",
-        "caregiver_assignment",
-        "reminders"
+        "caregiver_assignment"
       ]
     },
+    "metric": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "sensorType": { "type": "string", "enum": ["jstyle", "bio_ev", "homey"] },
+    "deviceId": { "type": "string", "minLength": 1, "maxLength": 80 },
     "generatedAt": { "type": "string" },
     "expiresAt": { "type": "string" }
   }
