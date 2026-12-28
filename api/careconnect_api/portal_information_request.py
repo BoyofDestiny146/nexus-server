@@ -16,9 +16,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .bridgingcare_events import mapping_for_agent
 from .conversation_triggers import authorized_resident_id, resolve_agent_type
 from .models import AiAgent, CcPortalInformationRequest
+from .portal_authorization import portal_execute_authorized, resolve_portal_mapping
 from .portal_information_http import portal_information_execute_enabled, post_portal_information
 from .portal_information_metrics import (
     COMPANION_ID_MAX,
@@ -111,6 +111,7 @@ async def build_request_context(
     registered_device_id: str | None = None,
     request_id: str | None = None,
     correlation_id: str | None = None,
+    device_mac: str | None = None,
 ) -> dict[str, Any]:
     """Build context from server-side associations only."""
     selectors = normalize_portal_selectors(
@@ -127,7 +128,7 @@ async def build_request_context(
     resident_id = await authorized_resident_id(db, agent_id, resolved_type)
     if not resident_id:
         raise ValueError("authorized resident is missing")
-    mapped = await mapping_for_agent(db, agent_id)
+    mapped, mapping_reason = await resolve_portal_mapping(db, agent_id, device_mac=device_mac)
     expires = _now() + timedelta(seconds=REQUEST_TTL_S)
     kept_request = str(request_id or "").strip()
     kept_correlation = str(correlation_id or "").strip()
@@ -157,6 +158,9 @@ async def build_request_context(
         "clientId": mapped.client_id if mapped is not None else None,
         "companionId": companion_id,
         "mapped": mapped is not None and companion_id is not None,
+        "mappingReason": mapping_reason,
+        "mappingSource": mapped.source if mapped is not None else None,
+        "deviceMac": device_mac,
     }
     return context
 
@@ -296,7 +300,20 @@ def validate_portal_response(
 def speech_for_failure(reason: str | None) -> str:
     if reason in {"expired"}:
         return EXPIRED_SPEECH
-    if reason in {"unauthorized", "mapping_unverified", "organization_mismatch", "resident_mismatch"}:
+    if reason in {
+        "unauthorized",
+        "mapping_unverified",
+        "organization_mismatch",
+        "resident_mismatch",
+        "individual_disabled",
+        "association_unauthorized",
+        "association_expired",
+        "association_not_staging",
+        "association_invalid",
+        "association_device_mismatch",
+        "association_restricted",
+        "companion_held",
+    }:
         return UNAUTHORIZED_SPEECH
     return UNAVAILABLE_SPEECH
 
@@ -341,6 +358,7 @@ async def execute_portal_information_request(
     registered_device_id: str | None = None,
     request_id: str | None = None,
     correlation_id: str | None = None,
+    device_mac: str | None = None,
 ) -> dict[str, Any]:
     context = await build_request_context(
         db,
@@ -354,14 +372,31 @@ async def execute_portal_information_request(
         registered_device_id=registered_device_id,
         request_id=request_id,
         correlation_id=correlation_id,
+        device_mac=device_mac,
     )
-    adapter = "http" if portal_information_execute_enabled() else "mock"
-    if not context.get("mapped"):
+    global_enabled = portal_information_execute_enabled()
+    individual_enabled = await portal_execute_authorized(db, agent_id)
+    adapter = "http" if global_enabled and individual_enabled else "mock"
+    if global_enabled and not individual_enabled:
         spoken = UNAUTHORIZED_SPEECH
-        await _store_request(db, context, status="unauthorized", spoken=spoken, response={"reason": "mapping_unverified"})
+        await _store_request(
+            db, context, status="unauthorized", spoken=spoken, response={"reason": "individual_disabled"}
+        )
         return _result(
             status="unauthorized",
-            reason="mapping_unverified",
+            reason="individual_disabled",
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter="mock",
+        )
+    if not context.get("mapped"):
+        spoken = UNAUTHORIZED_SPEECH
+        reason = str(context.get("mappingReason") or "mapping_unverified")
+        await _store_request(db, context, status="unauthorized", spoken=spoken, response={"reason": reason})
+        return _result(
+            status="unauthorized",
+            reason=reason,
             spoken=spoken,
             context=context,
             session_connected=session_connected,

@@ -1183,3 +1183,57 @@ class CcPortalInformationRequest(Base):
     created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
 
 
+class CcAgentPortalAuthorization(Base):
+    """Per-Agent live Portal information execution authorization.
+
+    Default is disabled. Binding or copying a Trigger Library never writes
+    this row. Live POST requires this flag and the global execute switch.
+    """
+
+    __tablename__ = "cc_agent_portal_authorization"
+    __table_args__ = (
+        UniqueConstraint("agent_id", name="uq_cc_agent_portal_auth_agent"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    agent_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    enabled: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    authorized_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class CcPortalTestAssociation(Base):
+    """Temporary synthetic Portal association. Does not replace a resident map.
+
+    Unique on agent and companion. Staging-only, explicitly authorized, and
+    expired rows are rejected. A failed association never falls back to the
+    Agent's resident mapping.
+    """
+
+    __tablename__ = "cc_portal_test_association"
+    __table_args__ = (
+        UniqueConstraint("agent_id", name="uq_cc_portal_test_agent"),
+        UniqueConstraint("companion_id", name="uq_cc_portal_test_companion"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    agent_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    companion_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    account_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    client_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    designated_device_mac: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    authorized: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    staging_only: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+

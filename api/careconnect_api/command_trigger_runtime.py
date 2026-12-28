@@ -357,6 +357,7 @@ async def run_trigger_actions(
                 metric=action.get("metric"),
                 sensor_type=action.get("sensorType"),
                 registered_device_id=action.get("registeredDeviceId") or action.get("deviceId"),
+                device_mac=mac,
             )
             if result.get("message") and not (portal_report and portal_report.get("message")):
                 spoken = result["message"]
