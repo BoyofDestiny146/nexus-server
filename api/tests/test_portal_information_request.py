@@ -1319,3 +1319,163 @@ async def test_every_supported_metric_has_mock_coverage():
             assert "diagnos" not in spoken.casefold()
             covered.add(metric)
     assert covered == set(ALL_METRICS)
+
+
+STORED_SYNTH = "Nx-SYNTH-PI-01"
+NEXUS_COMPANION = "Nx-C97S1X9PS"
+ACCOUNT_C = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+CLIENT_C = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+
+
+def test_portal_companion_id_syntax_is_separate_from_mac_and_nx_registration():
+    from careconnect_api.bridgingcare_mapping import (
+        is_companion_registration_id,
+        is_physical_device_mac,
+        is_stored_companion_id,
+    )
+    from careconnect_api.portal_information_metrics import normalize_companion_id
+
+    assert is_stored_companion_id(STORED_SYNTH) is True
+    assert is_stored_companion_id(NEXUS_COMPANION) is True
+    assert is_stored_companion_id(MAC) is True
+    assert is_companion_registration_id(STORED_SYNTH) is False
+    assert is_companion_registration_id(NEXUS_COMPANION) is True
+    assert is_physical_device_mac(MAC) is True
+    assert is_physical_device_mac(STORED_SYNTH) is False
+    assert normalize_companion_id(STORED_SYNTH) == STORED_SYNTH
+    assert normalize_companion_id(MAC) == MAC
+    for bad in ("", "   ", "bad\nid", "x" * 65, SOLID):
+        assert is_stored_companion_id(bad) is False
+
+
+@pytest.mark.asyncio
+async def test_authorized_stored_companion_id_is_transmitted_unchanged(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    from careconnect_api.bridgingcare_mapping import bind_verified_mapping
+    from careconnect_api.portal_information_request import bridgingcare_request_payload
+
+    await bind_verified_mapping(
+        db_session,
+        agent_id=OTHER,
+        companion_id=STORED_SYNTH,
+        account_id=ACCOUNT_A,
+        client_id=CLIENT_A,
+        expected_agent_name="Other",
+    )
+    await db_session.commit()
+    await _assign_info_library(client, admin_token, OTHER)
+    hit = await evaluate_conversation_turn(
+        db_session,
+        utterance="What is my heart rate?",
+        agent_id=OTHER,
+        session_id="sess-synth-stored",
+    )
+    info = hit["portalInformation"]
+    assert info["status"] == "completed"
+    assert hit["spokenResponse"] == HEART_SPEECH
+    stored = (
+        await db_session.execute(
+            select(CcPortalInformationRequest).where(
+                CcPortalInformationRequest.agent_id == OTHER
+            )
+        )
+    ).scalars().first()
+    assert stored is not None
+    assert stored.companion_id == STORED_SYNTH
+    assert stored.account_id == ACCOUNT_A
+    assert stored.client_id == CLIENT_A
+    assert stored.conversation_session_id == "sess-synth-stored"
+    outbound = bridgingcare_request_payload(
+        {
+            **info["context"],
+            "accountId": stored.account_id,
+            "clientId": stored.client_id,
+            "companionId": stored.companion_id,
+            "timestamp": info["context"]["timestamp"],
+            "expiration": info["context"]["expiration"],
+        }
+    )
+    assert outbound["companionId"] == STORED_SYNTH
+    assert outbound["companionId"] != STORED_SYNTH.replace("-", "")
+
+
+@pytest.mark.asyncio
+async def test_existing_nexus_companion_and_mac_ids_remain_accepted(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    from careconnect_api.bridgingcare_mapping import (
+        bind_verified_mapping,
+        resolve_verified_mapping,
+    )
+
+    mac_map = await resolve_verified_mapping(db_session, SOLID)
+    assert mac_map is not None
+    assert mac_map.companion_id == MAC
+    await bind_verified_mapping(
+        db_session,
+        agent_id=OTHER,
+        companion_id=NEXUS_COMPANION,
+        account_id=ACCOUNT_C,
+        client_id=CLIENT_C,
+        expected_agent_name="Other",
+    )
+    await db_session.commit()
+    nx_map = await resolve_verified_mapping(db_session, OTHER)
+    assert nx_map is not None
+    assert nx_map.companion_id == NEXUS_COMPANION
+
+
+@pytest.mark.asyncio
+async def test_unregistered_cross_account_cross_resident_malformed_and_oversized_ids_are_rejected(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    from careconnect_api.bridgingcare_mapping import bind_verified_mapping
+    from careconnect_api.envelope import APIException
+
+    await _assign_info_library(client, admin_token, OTHER)
+    await _assign_info_library(client, admin_token, SOLID)
+    await _assign_info_library(client, admin_token, SOLID_B)
+    unregistered = await evaluate_conversation_turn(
+        db_session,
+        utterance="What is my heart rate?",
+        agent_id=OTHER,
+        session_id="sess-unregistered-synth",
+    )
+    assert unregistered["portalInformation"]["status"] == "unauthorized"
+    assert unregistered["portalInformation"]["reason"] == "mapping_unverified"
+    assert "72" not in (unregistered["spokenResponse"] or "")
+
+    henry = await evaluate_conversation_turn(
+        db_session,
+        utterance="What is my heart rate?",
+        agent_id=SOLID,
+        session_id="sess-henry-isolated",
+        device_mac=MAC,
+    )
+    dalton = await evaluate_conversation_turn(
+        db_session,
+        utterance="What is my heart rate?",
+        agent_id=SOLID_B,
+        session_id="sess-dalton-isolated",
+        device_mac=MAC_B,
+    )
+    rows = (await db_session.execute(select(CcPortalInformationRequest))).scalars().all()
+    by_session = {row.conversation_session_id: row for row in rows}
+    assert by_session["sess-henry-isolated"].account_id == ACCOUNT_A
+    assert by_session["sess-henry-isolated"].client_id == CLIENT_A
+    assert by_session["sess-dalton-isolated"].account_id == ACCOUNT_B
+    assert by_session["sess-dalton-isolated"].client_id == CLIENT_B
+    assert henry["spokenResponse"] == HEART_SPEECH
+    assert dalton["spokenResponse"] == HEART_SPEECH_B
+
+    for bad in ("", "bad\nid", "x" * 65, "   "):
+        with pytest.raises((APIException, ValueError)):
+            await bind_verified_mapping(
+                db_session,
+                agent_id=OTHER,
+                companion_id=bad,
+                account_id=ACCOUNT_C,
+                client_id=CLIENT_C,
+                expected_agent_name="Other",
+            )

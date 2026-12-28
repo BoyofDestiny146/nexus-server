@@ -135,7 +135,10 @@ async def build_request_context(
     correlation_id = (
         kept_correlation[:REQUEST_ID_MAX] if kept_correlation else f"corr-{uuid.uuid4().hex}"[:REQUEST_ID_MAX]
     )
-    companion_id = normalize_companion_id(mapped.companion_id if mapped is not None else None)
+    try:
+        companion_id = normalize_companion_id(mapped.companion_id if mapped is not None else None)
+    except ValueError:
+        companion_id = None
     context = {
         "requestId": request_id,
         "correlationId": correlation_id,
@@ -182,7 +185,9 @@ def bridgingcare_request_payload(context: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("unknown portal information request field")
     if not ISO_UTC_Z.fullmatch(str(payload["generatedAt"])) or not ISO_UTC_Z.fullmatch(str(payload["expiresAt"])):
         raise ValueError("generatedAt and expiresAt must be UTC ISO-8601 ending in Z")
-    if not payload.get("companionId") or len(str(payload["companionId"])) > COMPANION_ID_MAX:
+    from .bridgingcare_mapping import is_stored_companion_id
+
+    if not is_stored_companion_id(str(payload.get("companionId") or "")):
         raise ValueError("companionId must be the stored BridgingCare registeredDeviceId")
     return payload
 

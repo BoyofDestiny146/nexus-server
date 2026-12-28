@@ -288,11 +288,15 @@ def normalize_registered_device_id(raw: Any) -> str | None:
 
 def normalize_companion_id(raw: Any) -> str | None:
     """Return the stored companion registeredDeviceId. Do not invent an Nx- prefix."""
+    from .bridgingcare_mapping import is_stored_companion_id
+
     value = str(raw or "").strip()
     if not value:
         return None
     if len(value) > COMPANION_ID_MAX:
         raise ValueError("companion id is too long")
+    if not is_stored_companion_id(value):
+        raise ValueError("companion id is malformed")
     return value
 
 
