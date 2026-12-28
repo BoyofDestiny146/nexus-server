@@ -28,7 +28,10 @@ from careconnect_api.portal_information_request import (
     originating_delivery_target,
     validate_portal_response,
 )
-from careconnect_api.trigger_conflict import classify_request_intent
+from careconnect_api.trigger_conflict import (
+    appointment_question_skips_calendar_display,
+    classify_request_intent,
+)
 
 SOLID = "795e977e58784702a3b7e309889fbc61"
 VIRTUAL = "62d1a3a6575f4bb8a0f3814f3e29a1ea"
@@ -98,8 +101,8 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-HEART_SPEECH = "Your latest recorded heart rate is 72 bpm, recorded December 28 at 3:30 PM."
-HEART_SPEECH_B = "Your latest recorded heart rate is 68 bpm, recorded December 28 at 4:00 PM."
+HEART_SPEECH = "Your latest recorded heart rate is 72 bpm, recorded December 28 at 3:30 PM UTC."
+HEART_SPEECH_B = "Your latest recorded heart rate is 68 bpm, recorded December 28 at 4:00 PM UTC."
 
 
 async def _assign_info_library(client: AsyncClient, token: str, agent_id: str, phrases: list[str] | None = None) -> int:
@@ -121,7 +124,7 @@ async def _assign_info_library(client: AsyncClient, token: str, agent_id: str, p
                     "type": "portal_information_request",
                     "order": 20,
                     "informationType": "latest_sensor_measurement",
-                    "sensorType": "jstyle",
+                    "sensorType": "j_style",
                     "metric": "heartRate",
                 }
             ],
@@ -218,7 +221,13 @@ def test_existing_external_json_contracts_are_unchanged():
 
 def test_intent_classification_for_conflict_examples():
     assert classify_request_intent("What is my next appointment?") == "information"
+    assert classify_request_intent("When is my next appointment?") == "information"
     assert classify_request_intent("Show my calendar on the display.") == "display"
+    assert classify_request_intent("Show my calendar on the television.") == "display"
+    assert appointment_question_skips_calendar_display("When is my next appointment?") is True
+    assert appointment_question_skips_calendar_display("What is my next appointment?") is True
+    assert appointment_question_skips_calendar_display("Show my calendar on the television.") is False
+    assert appointment_question_skips_calendar_display("Show my calendar on the display.") is False
 
 
 @pytest.mark.asyncio
@@ -236,6 +245,9 @@ async def test_structured_portal_request_needs_no_json(client: AsyncClient, admi
         "caregiver_assignment",
     ]
     assert "next_appointment" not in meta.json()["data"]["portalInformationTypes"]
+    assert meta.json()["data"]["portalSensorTypes"][0] == "j_style"
+    assert "skinTemperatureC" in meta.json()["data"]["portalMetrics"]["j_style"]
+    assert "jstyle" not in meta.json()["data"]["portalSensorTypes"]
 
 
 @pytest.mark.asyncio
@@ -345,6 +357,14 @@ async def test_calendar_display_conflict_resolution(
         device_mac=MAC,
         dry_run=True,
     )
+    television = await evaluate_conversation_turn(
+        db_session,
+        utterance="Show my calendar on the television.",
+        agent_id=SOLID,
+        session_id="sess-tv",
+        device_mac=MAC,
+        dry_run=True,
+    )
     ambiguous = await evaluate_conversation_turn(
         db_session,
         utterance="appointment",
@@ -361,16 +381,75 @@ async def test_calendar_display_conflict_resolution(
         device_mac=MAC,
         dry_run=True,
     )
+    next_appointment = await evaluate_conversation_turn(
+        db_session,
+        utterance="When is my next appointment?",
+        agent_id=SOLID,
+        session_id="sess-next-appt",
+        device_mac=MAC,
+        dry_run=True,
+    )
+    today = await evaluate_conversation_turn(
+        db_session,
+        utterance="Do I have any appointments today?",
+        agent_id=SOLID,
+        session_id="sess-today",
+        device_mac=MAC,
+        dry_run=True,
+    )
     assert info["matched"] is True
     assert info["trigger"]["name"] == "Heart rate"
     assert display["matched"] is True
+    assert display["handled"] is True
     assert display["trigger"]["name"] == "Calendar Display"
     assert display["command"] == "nexus_show_zone"
-    assert appointment["matched"] is True
-    assert appointment["trigger"]["name"] == "Calendar Display"
+    assert television["matched"] is True
+    assert television["handled"] is True
+    assert television["trigger"]["name"] == "Calendar Display"
+    assert television["command"] == "nexus_show_zone"
+    assert appointment["matched"] is False
+    assert appointment["handled"] is False
+    assert appointment.get("trigger") in (None, {})
     assert appointment.get("portalInformation") in (None, {})
+    assert next_appointment["matched"] is False
+    assert next_appointment["handled"] is False
+    assert next_appointment.get("trigger") in (None, {})
+    assert today["matched"] is False
+    assert today["handled"] is False
     assert ambiguous["matched"] is True
     assert ambiguous["trigger"]["name"] == "Calendar Display"
+
+
+@pytest.mark.asyncio
+async def test_virtual_agent_calendar_routing(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    await _assign_calendar(client, admin_token, VIRTUAL)
+    appointment = await evaluate_conversation_turn(
+        db_session,
+        utterance="When is my next appointment?",
+        agent_id=VIRTUAL,
+        session_id="sess-virtual-appt",
+        device_mac=None,
+        source="virtual_conversation",
+        dry_run=True,
+    )
+    display = await evaluate_conversation_turn(
+        db_session,
+        utterance="Show my calendar on the television.",
+        agent_id=VIRTUAL,
+        session_id="sess-virtual-tv",
+        device_mac=None,
+        source="virtual_conversation",
+        dry_run=True,
+    )
+    assert appointment["agentType"] == "virtual"
+    assert appointment["matched"] is False
+    assert appointment["handled"] is False
+    assert display["agentType"] == "virtual"
+    assert display["matched"] is True
+    assert display["trigger"]["name"] == "Calendar Display"
+    assert display["command"] == "nexus_show_zone"
 
 
 @pytest.mark.asyncio
@@ -658,14 +737,17 @@ async def test_mock_adapter_never_opens_network(monkeypatch):
             "accountId": ACCOUNT_A,
             "clientId": CLIENT_A,
             "informationType": "latest_sensor_measurement",
-            "sensorType": "jstyle",
+            "sensorType": "j_style",
             "metric": "heartRate",
         }
     )
     assert error is None
     assert status == 200
     assert body["facts"]["value"] == 72
-    assert body["metric"] == "heartRate"
+    assert body["facts"]["metric"] == "heartRate"
+    assert body["facts"]["deviceType"] == "j_style"
+    assert body["error"] is None
+    assert "deviceId" not in body
     assert called["count"] == 0
 
 
@@ -812,7 +894,7 @@ async def test_http_adapter_stays_disabled_and_handles_mock_transport(monkeypatc
         {"requestId": "pir-auth"},
         transport=httpx.MockTransport(unauthorized),
     )
-    assert error == "http_401"
+    assert error == "unauthorized"
 
 
 @pytest.mark.asyncio
@@ -856,6 +938,277 @@ def test_outdated_measurement_is_identified():
     )
     assert error is None
     assert spoken is not None
-    assert spoken.startswith("This recorded information may be outdated.")
+    assert spoken.startswith("This measurement is outdated.")
     assert "72 bpm" in spoken
     assert "diagnos" not in spoken.casefold()
+
+
+@pytest.mark.asyncio
+async def test_final_contract_payload_facts_and_http_errors(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    from careconnect_api.portal_information_http import post_portal_information
+    from careconnect_api.portal_information_metrics import (
+        metrics_for_sensor,
+        normalize_portal_selectors,
+    )
+    from careconnect_api.portal_information_request import bridgingcare_request_payload
+    from careconnect_api.portal_information_speech import speech_from_validated_response
+    import httpx
+
+    await _assign_info_library(client, admin_token, SOLID)
+    hit = await evaluate_conversation_turn(
+        db_session,
+        utterance="What is my heart rate?",
+        agent_id=SOLID,
+        session_id="sess-contract",
+        device_mac=MAC,
+    )
+    payload_context = hit["portalInformation"]["context"]
+    stored = (await db_session.execute(select(CcPortalInformationRequest))).scalars().first()
+    assert stored is not None
+    outbound = bridgingcare_request_payload(
+        {
+            **payload_context,
+            "accountId": stored.account_id,
+            "clientId": stored.client_id,
+            "companionId": stored.companion_id,
+            "timestamp": payload_context["timestamp"],
+            "expiration": payload_context["expiration"],
+        }
+    )
+    assert outbound["companionId"] == MAC
+    assert outbound["companionId"].startswith("Nx-") is False
+    assert outbound["generatedAt"].endswith("Z")
+    assert outbound["expiresAt"].endswith("Z")
+    assert "organizationId" not in outbound
+    assert "agentId" not in outbound
+    assert "deviceId" not in outbound
+    assert outbound["sensorType"] == "j_style"
+    assert set(outbound) <= {
+        "schemaVersion",
+        "requestId",
+        "correlationId",
+        "companionId",
+        "accountId",
+        "clientId",
+        "informationType",
+        "generatedAt",
+        "expiresAt",
+        "metric",
+        "sensorType",
+        "registeredDeviceId",
+    }
+
+    bp = await evaluate_conversation_turn(
+        db_session,
+        utterance="blood pressure",
+        agent_id=SOLID,
+        session_id="sess-bp",
+        device_mac=MAC,
+    )
+    # Heart-rate library does not own this phrase.
+    assert bp["handled"] is False
+
+    created = await client.post(
+        "/api/trigger-libraries",
+        json={"name": "Blood pressure facts", "libraryType": "care_wellness"},
+        headers=_auth(admin_token),
+    )
+    library_id = created.json()["data"]["id"]
+    added = await client.post(
+        f"/api/trigger-libraries/{library_id}/triggers",
+        json={
+            "name": "Blood pressure",
+            "phrases": ["What is my blood pressure?"],
+            "matchingMethod": "keyword",
+            "actions": [
+                {
+                    "type": "portal_information_request",
+                    "order": 20,
+                    "informationType": "latest_sensor_measurement",
+                    "sensorType": "j_style",
+                    "metric": "bloodPressure",
+                }
+            ],
+        },
+        headers=_auth(admin_token),
+    )
+    assert added.json()["code"] == 0, added.json()
+    await client.post(
+        f"/api/trigger-libraries/{library_id}/assign",
+        json={"agentId": SOLID},
+        headers=_auth(admin_token),
+    )
+    pressure = await evaluate_conversation_turn(
+        db_session,
+        utterance="What is my blood pressure?",
+        agent_id=SOLID,
+        session_id="sess-bp-2",
+        device_mac=MAC,
+    )
+    assert "120/80" in (pressure["spokenResponse"] or "")
+    assert "mmHg" in (pressure["spokenResponse"] or "")
+
+    caregiver_spoken, caregiver_error = speech_from_validated_response(
+        {
+            "informationType": "caregiver_assignment",
+            "facts": {
+                "caregivers": [{"personId": "person-synth-1", "displayName": "Alex Rivera"}],
+                "assignment": "assigned",
+            },
+        }
+    )
+    assert caregiver_error is None
+    assert caregiver_spoken == "Assigned caregivers: Alex Rivera."
+    assert "person-synth-1" not in (caregiver_spoken or "")
+    assert "on duty" not in (caregiver_spoken or "").casefold()
+
+    skin, skin_error = speech_from_validated_response(
+        {
+            "informationType": "latest_sensor_measurement",
+            "facts": {
+                "metric": "skinTemperatureC",
+                "value": 36.5,
+                "unit": "°C",
+                "recordedAt": "2026-12-28T15:30:00Z",
+            },
+        },
+        metric="skinTemperatureC",
+    )
+    assert skin_error is None
+    assert "skin temperature" in (skin or "")
+    assert "body temperature" in (skin or "")
+
+    fall, fall_error = speech_from_validated_response(
+        {
+            "informationType": "latest_sensor_measurement",
+            "facts": {
+                "metric": "fallDetected",
+                "value": 0,
+                "unit": "recorded",
+                "recordedAt": "2026-12-28T15:10:00Z",
+            },
+        },
+        metric="fallDetected",
+    )
+    assert fall_error is None
+    assert "not a verified current emergency" in (fall or "")
+
+    alarm, alarm_error = speech_from_validated_response(
+        {
+            "informationType": "latest_sensor_measurement",
+            "facts": {
+                "metric": "alarm_motion",
+                "value": False,
+                "unit": "state",
+                "recordedAt": "2026-12-28T15:05:00Z",
+            },
+        },
+        metric="alarm_motion",
+    )
+    assert alarm_error is None
+    assert "false" in (alarm or "")
+    assert "emergency" in (alarm or "")
+
+    assert "heartRate" in metrics_for_sensor("j_style")
+    assert "briefTemperature" in metrics_for_sensor("bio_ev")
+    assert "alarm_motion" in metrics_for_sensor("motionDetector")
+    with pytest.raises(ValueError):
+        normalize_portal_selectors(
+            information_type="latest_sensor_measurement",
+            metric="heartRate",
+            sensor_type="bio_ev",
+        )
+
+    fixture = __import__(
+        "careconnect_api.portal_information_fixture", fromlist=["load_basic_portal_information_fixture"]
+    ).load_basic_portal_information_fixture()
+    blob = json.dumps(fixture)
+    assert "registeredDeviceId" not in blob
+    assert "jstyle" not in blob
+
+    cases = [
+        (400, {"error": {"code": "invalid_request"}}, "unavailable"),
+        (401, {"error": {"code": "unauthorized"}}, "unauthorized"),
+        (403, {"error": {"code": "unauthorized"}}, "unauthorized"),
+        (404, {"error": {"code": "unavailable"}}, "unavailable"),
+        (409, {"error": {"code": "unauthorized"}}, "unauthorized"),
+        (409, {"status": "unavailable", "error": {"code": "duplicate_request"}}, "duplicate_request"),
+        (429, {"error": {"code": "rate_limited"}}, "rate_limited"),
+        (503, {"error": {"code": "unavailable"}}, "unavailable"),
+    ]
+    for status_code, body, expected in cases:
+        def handler(request: httpx.Request, status_code=status_code, body=body) -> httpx.Response:
+            assert request.headers.get("Authorization", "").startswith("x-api-key ")
+            return httpx.Response(status_code, json=body)
+
+        monkeypatch.setenv("NEXUS_PORTAL_INFORMATION_SECRET", "portal-secret-not-ingest")
+        status, _body, error = await post_portal_information(
+            {"requestId": f"pir-{status_code}"},
+            transport=httpx.MockTransport(handler),
+        )
+        assert status == status_code
+        assert error == expected
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, text="<html>Bad Gateway</html>")
+
+    status, _body, error = await post_portal_information(
+        {"requestId": "pir-gw"},
+        transport=httpx.MockTransport(gateway),
+    )
+    assert error == "unavailable"
+
+    def success(request: httpx.Request) -> httpx.Response:
+        sent = json.loads(request.content.decode())
+        assert "deviceId" not in sent
+        return httpx.Response(
+            200,
+            json={
+                "schemaVersion": "1.0",
+                "requestId": sent.get("requestId"),
+                "correlationId": sent.get("correlationId"),
+                "accountId": ACCOUNT_A,
+                "clientId": CLIENT_A,
+                "informationType": "latest_sensor_measurement",
+                "status": "unavailable",
+                "generatedAt": "2026-12-28T15:00:00Z",
+                "spoken": "",
+                "facts": {},
+                "error": {"code": "unavailable", "message": "Portal information is unavailable."},
+            },
+        )
+
+    status, body, error = await post_portal_information(
+        {
+            "requestId": "pir-unavail",
+            "correlationId": "corr-unavail",
+            "companionId": MAC,
+            "accountId": ACCOUNT_A,
+            "clientId": CLIENT_A,
+            "informationType": "latest_sensor_measurement",
+            "generatedAt": "2026-12-28T14:59:50Z",
+            "expiresAt": "2026-12-28T15:00:20Z",
+        },
+        transport=httpx.MockTransport(success),
+    )
+    assert status == 200
+    assert error is None
+    assert body["status"] == "unavailable"
+
+    reset_mock()
+    _LAST_FIRE.clear()
+    set_mock_mode("expired")
+    expired = await evaluate_conversation_turn(
+        db_session, utterance="heart rate", agent_id=SOLID, session_id="s-expired-body", device_mac=MAC
+    )
+    assert expired["portalInformation"]["reason"] == "expired"
+
+    reset_mock()
+    _LAST_FIRE.clear()
+    set_mock_mode("unavailable")
+    unavailable = await evaluate_conversation_turn(
+        db_session, utterance="heart rate", agent_id=SOLID, session_id="s-unavail-body", device_mac=MAC
+    )
+    assert unavailable["portalInformation"]["reason"] == "unavailable"

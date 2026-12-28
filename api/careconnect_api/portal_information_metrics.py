@@ -1,13 +1,7 @@
-"""Supported Portal information types and Ted-named metrics.
+"""Finalized BridgingCare Portal information types, metrics, and sensor types.
 
-BridgingCare currently answers latest_sensor_measurement and
-caregiver_assignment only. Appointments, daily itineraries, and general
-reminders stay on Nexus Google Calendar and Calendar Display / Revel.
-
-No finalized BridgingCare Henry metric enum was found in Nexus docs or
-read-only BridgingCare source. The names below are the metrics Ted named,
-aligned to recorded BridgingCare field names where those records exist.
-They remain pending Henry confirmation.
+Appointments, daily schedules, reminders, and caregiver duty stay off this
+route. Google Calendar and local reminders remain the Nexus source.
 """
 from __future__ import annotations
 
@@ -21,74 +15,224 @@ UNSUPPORTED_PORTAL_TYPES = (
     "next_appointment",
     "daily_schedule",
     "reminders",
+    "caregiver_shift",
+    "caregiver_on_duty",
 )
 
-SENSOR_JSTYLE = "jstyle"
-SENSOR_BIO_EV = "bio_ev"
-SENSOR_HOMEY = "homey"
-SENSOR_TYPES = (SENSOR_JSTYLE, SENSOR_BIO_EV, SENSOR_HOMEY)
+SENSOR_TYPES = (
+    "j_style",
+    "bio_ev",
+    "brief",
+    "homey",
+    "smokeAlarm",
+    "doorWindow",
+    "motionDetector",
+    "heatDetector",
+    "airQualitySensor",
+    "tempHumidity",
+    "vibrationSensor",
+    "waterLeakSensor",
+    "smartButton",
+    "unknown",
+)
 
-# Ted-named J-Style metrics. Recorded BridgingCare fields include heartRate,
-# systolicBp/diastolicBp, spo2, skinTemperatureC, hrv, steps, activityDetail.
+SENSOR_TYPE_LABELS = {
+    "j_style": "J-Style",
+    "bio_ev": "Bio-EV",
+    "brief": "Brief",
+    "homey": "Homey",
+    "smokeAlarm": "Smoke alarm",
+    "doorWindow": "Door / window",
+    "motionDetector": "Motion detector",
+    "heatDetector": "Heat detector",
+    "airQualitySensor": "Air quality sensor",
+    "tempHumidity": "Temperature / humidity",
+    "vibrationSensor": "Vibration sensor",
+    "waterLeakSensor": "Water leak sensor",
+    "smartButton": "Smart button",
+    "unknown": "Unknown",
+}
+
 JSTYLE_METRICS = (
     "heartRate",
     "bloodPressure",
     "spo2",
-    "skinTemperature",
+    "skinTemperatureC",
     "hrv",
     "steps",
+    "battery",
+    "calories",
+    "distance",
+    "charging",
     "activity",
+    "sleep",
 )
-# Recorded Bio-EV brief sensor properties. Forensic fall fields are omitted.
-BIO_EV_METRICS = (
+BRIEF_METRICS = (
     "briefTemperature",
     "briefHumidity",
     "sensorTemperature",
+    "remainingBattery",
+    "positionForwardBackward",
+    "positionLeftRight",
+    "positionRotation",
     "activityStatus",
+    "nh3DensityPpm",
     "fallDetected",
+    "minG",
+    "impactG",
+    "lowGDurationMs",
+    "impactAfterLowGMs",
+    "pitchDelta",
+    "rollDelta",
+    "settleDelayMs",
+    "settledMeanG",
+    "settledStdG",
+    "settledPitch",
+    "settledRoll",
 )
-# Homey: ask only for available recorded measurements or activity.
 HOMEY_METRICS = (
-    "measurement",
-    "activity",
+    "measure_temperature",
+    "measure_humidity",
+    "measure_battery",
+    "alarm_motion",
+    "alarm_contact",
+    "alarm_smoke",
+    "alarm_heat",
+    "alarm_water",
+    "alarm_tamper",
+    "alarm_generic",
+    "measure_luminance",
+    "measure_pressure",
+    "measure_co2",
+    "measure_pm25",
+    "measure_tvoc",
+    "measure_noise",
+    "measure_gust_strength",
+    "measure_wind_strength",
+    "measure_ultraviolet",
+    "measure_gust_angle",
+    "measure_wind_angle",
+    "measure_rain",
 )
+ALL_METRICS = JSTYLE_METRICS + BRIEF_METRICS + HOMEY_METRICS
+
+HOMEY_SENSOR_TYPES = {
+    "homey",
+    "smokeAlarm",
+    "doorWindow",
+    "motionDetector",
+    "heatDetector",
+    "airQualitySensor",
+    "tempHumidity",
+    "vibrationSensor",
+    "waterLeakSensor",
+    "smartButton",
+}
 
 METRICS_BY_SENSOR = {
-    SENSOR_JSTYLE: JSTYLE_METRICS,
-    SENSOR_BIO_EV: BIO_EV_METRICS,
-    SENSOR_HOMEY: HOMEY_METRICS,
+    "j_style": JSTYLE_METRICS,
+    "bio_ev": BRIEF_METRICS,
+    "brief": BRIEF_METRICS,
+    **{sensor: HOMEY_METRICS for sensor in HOMEY_SENSOR_TYPES},
+    "unknown": (),
 }
 
 METRIC_LABELS = {
     "heartRate": "heart rate",
     "bloodPressure": "blood pressure",
     "spo2": "blood oxygen",
-    "skinTemperature": "skin temperature",
+    "skinTemperatureC": "skin temperature",
     "hrv": "HRV",
     "steps": "steps",
+    "battery": "battery",
+    "calories": "calories",
+    "distance": "distance",
+    "charging": "charging state",
     "activity": "activity",
+    "sleep": "sleep",
     "briefTemperature": "brief temperature",
     "briefHumidity": "brief humidity",
     "sensorTemperature": "sensor temperature",
+    "remainingBattery": "remaining battery",
+    "positionForwardBackward": "forward or backward position",
+    "positionLeftRight": "left or right position",
+    "positionRotation": "rotation position",
     "activityStatus": "activity status",
-    "fallDetected": "fall detection",
-    "measurement": "sensor measurement",
+    "nh3DensityPpm": "ammonia density",
+    "fallDetected": "recorded fall flag",
+    "minG": "minimum g",
+    "impactG": "impact g",
+    "lowGDurationMs": "low-g duration",
+    "impactAfterLowGMs": "impact after low-g",
+    "pitchDelta": "pitch delta",
+    "rollDelta": "roll delta",
+    "settleDelayMs": "settle delay",
+    "settledMeanG": "settled mean g",
+    "settledStdG": "settled standard g",
+    "settledPitch": "settled pitch",
+    "settledRoll": "settled roll",
+    "measure_temperature": "temperature",
+    "measure_humidity": "humidity",
+    "measure_battery": "battery",
+    "alarm_motion": "recorded motion alarm state",
+    "alarm_contact": "recorded contact alarm state",
+    "alarm_smoke": "recorded smoke alarm state",
+    "alarm_heat": "recorded heat alarm state",
+    "alarm_water": "recorded water alarm state",
+    "alarm_tamper": "recorded tamper alarm state",
+    "alarm_generic": "recorded alarm state",
+    "measure_luminance": "luminance",
+    "measure_pressure": "pressure",
+    "measure_co2": "carbon dioxide",
+    "measure_pm25": "PM2.5",
+    "measure_tvoc": "TVOC",
+    "measure_noise": "noise",
+    "measure_gust_strength": "gust strength",
+    "measure_wind_strength": "wind strength",
+    "measure_ultraviolet": "ultraviolet",
+    "measure_gust_angle": "gust angle",
+    "measure_wind_angle": "wind angle",
+    "measure_rain": "rain",
 }
 
 METRIC_UNITS = {
     "heartRate": "bpm",
     "bloodPressure": "mmHg",
     "spo2": "%",
-    "skinTemperature": "°C",
+    "skinTemperatureC": "°C",
     "hrv": "ms",
     "steps": "steps",
+    "battery": "%",
+    "calories": "kcal",
     "briefTemperature": "°F",
     "briefHumidity": "%",
     "sensorTemperature": "°F",
+    "remainingBattery": "%",
+    "nh3DensityPpm": "ppm",
+    "minG": "g",
+    "impactG": "g",
+    "lowGDurationMs": "ms",
+    "impactAfterLowGMs": "ms",
+    "settleDelayMs": "ms",
+    "settledMeanG": "g",
+    "settledStdG": "g",
+    "measure_temperature": "°C",
+    "measure_humidity": "%",
+    "measure_battery": "%",
+    "measure_luminance": "lux",
+    "measure_co2": "ppm",
+    "measure_pm25": "µg/m³",
+    "measure_noise": "dB",
 }
 
-# Outdated if the recorded timestamp is older than this many seconds.
+# Freshness window is 24 hours. Outdated does not mean present condition.
 OUTDATED_AFTER_S = 24 * 60 * 60
+
+# Request lifetime from the finalized contract example.
+REQUEST_TTL_S = 30
+REQUEST_ID_MAX = 64
+COMPANION_ID_MAX = 64
+REGISTERED_DEVICE_ID_MAX = 128
 
 
 def _text(raw: Any, limit: int) -> str:
@@ -99,7 +243,7 @@ def normalize_information_type(raw: Any) -> str:
     value = _text(raw, 64)
     if value in UNSUPPORTED_PORTAL_TYPES:
         raise ValueError(
-            "appointments, daily schedules, and reminders are not BridgingCare Portal information"
+            "appointments, daily schedules, reminders, and caregiver duty are not BridgingCare Portal information"
         )
     if value not in SUPPORTED_INFORMATION_TYPES:
         raise ValueError("information type must be latest_sensor_measurement or caregiver_assignment")
@@ -107,29 +251,66 @@ def normalize_information_type(raw: Any) -> str:
 
 
 def normalize_sensor_type(raw: Any) -> str | None:
-    value = _text(raw, 32)
+    value = str(raw or "").strip()
     if not value:
         return None
     if value not in SENSOR_TYPES:
-        raise ValueError("sensor type must be jstyle, bio_ev, or homey")
+        raise ValueError("sensor type is not a supported BridgingCare sensor type")
     return value
 
 
+def metrics_for_sensor(sensor_type: str | None) -> tuple[str, ...]:
+    if not sensor_type:
+        return ALL_METRICS
+    return METRICS_BY_SENSOR.get(sensor_type) or ()
+
+
 def normalize_metric(raw: Any, sensor_type: str | None) -> str | None:
-    value = _text(raw, 64)
+    value = str(raw or "").strip()
     if not value:
         return None
-    if not sensor_type:
-        raise ValueError("a metric requires a sensor type")
-    allowed = METRICS_BY_SENSOR.get(sensor_type) or ()
-    if value not in allowed:
+    allowed = metrics_for_sensor(sensor_type)
+    if value not in ALL_METRICS:
+        raise ValueError("metric is not a supported BridgingCare metric")
+    if sensor_type and value not in allowed:
         raise ValueError("metric is not supported for that sensor type")
     return value
 
 
-def normalize_device_id(raw: Any) -> str | None:
-    value = _text(raw, 80)
-    return value or None
+def normalize_registered_device_id(raw: Any) -> str | None:
+    value = str(raw or "").strip()
+    if not value:
+        return None
+    if len(value) > REGISTERED_DEVICE_ID_MAX:
+        raise ValueError("registered device id is too long")
+    return value
+
+
+def normalize_companion_id(raw: Any) -> str | None:
+    """Return the stored companion registeredDeviceId. Do not invent an Nx- prefix."""
+    value = str(raw or "").strip()
+    if not value:
+        return None
+    if len(value) > COMPANION_ID_MAX:
+        raise ValueError("companion id is too long")
+    return value
+
+
+def sensor_type_matches_device(requested: str | None, device_type: str | None) -> bool:
+    if not requested:
+        return True
+    got = str(device_type or "").strip()
+    if not got:
+        return False
+    if requested == got:
+        return True
+    if requested in {"bio_ev", "brief"} and got in {"bio_ev", "brief"}:
+        return True
+    if requested == "homey" and (got in HOMEY_SENSOR_TYPES or got == "homey"):
+        return True
+    if requested in HOMEY_SENSOR_TYPES and got in {requested, "homey"}:
+        return True
+    return False
 
 
 def normalize_portal_selectors(
@@ -137,29 +318,27 @@ def normalize_portal_selectors(
     information_type: Any,
     metric: Any = None,
     sensor_type: Any = None,
+    registered_device_id: Any = None,
     device_id: Any = None,
 ) -> dict[str, str | None]:
     info_type = normalize_information_type(information_type)
+    device = registered_device_id if registered_device_id not in (None, "") else device_id
     if info_type == "caregiver_assignment":
-        if _text(metric, 64) or _text(sensor_type, 32) or _text(device_id, 80):
+        if _text(metric, 64) or str(sensor_type or "").strip() or str(device or "").strip():
             raise ValueError("caregiver assignment does not take a metric or sensor selector")
         return {
             "informationType": info_type,
             "metric": None,
             "sensorType": None,
-            "deviceId": None,
+            "registeredDeviceId": None,
         }
     sensor = normalize_sensor_type(sensor_type)
-    if not sensor:
-        raise ValueError("latest sensor measurement requires a sensor type")
     chosen_metric = normalize_metric(metric, sensor)
-    if not chosen_metric:
-        raise ValueError("latest sensor measurement requires a metric")
     return {
         "informationType": info_type,
         "metric": chosen_metric,
         "sensorType": sensor,
-        "deviceId": normalize_device_id(device_id),
+        "registeredDeviceId": normalize_registered_device_id(device),
     }
 
 
@@ -167,3 +346,10 @@ def metric_label(metric: str | None) -> str:
     if not metric:
         return "measurement"
     return METRIC_LABELS.get(metric, metric)
+
+
+def metric_unit(metric: str | None, recorded_unit: str | None = None) -> str:
+    recorded = str(recorded_unit or "").strip()
+    if recorded and recorded not in {"recorded", "state"}:
+        return recorded
+    return METRIC_UNITS.get(metric or "", recorded if recorded != "recorded" else "")

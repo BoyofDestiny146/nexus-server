@@ -38,8 +38,12 @@ test("Care and Wellness editor uses structured fields instead of required JSON",
   assert.match(client, /portal_information_request/);
   assert.match(client, /latest_sensor_measurement/);
   assert.match(client, /heartRate/);
+  assert.match(client, /j_style/);
+  assert.match(client, /skinTemperatureC/);
+  assert.match(client, /registeredDeviceId/);
   assert.match(client, /caregiver_assignment/);
   assert.doesNotMatch(client, /next_appointment/);
+  assert.doesNotMatch(client, /value="jstyle"/);
   assert.match(client, /Notification message/);
   assert.match(client, /careActions/);
 });

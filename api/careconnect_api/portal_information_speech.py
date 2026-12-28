@@ -3,15 +3,17 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .portal_information_metrics import (
-    METRIC_UNITS,
     OUTDATED_AFTER_S,
     metric_label,
+    metric_unit,
 )
 
 UNAVAILABLE_SPEECH = "The portal information is unavailable right now."
-OUTDATED_PREFIX = "This recorded information may be outdated. "
+OUTDATED_PREFIX = "This measurement is outdated. "
+FORBIDDEN_SPEECH = ("healthy", "normal", "stable", "concerning", "diagnos", "reassur")
 
 
 def _parse_z(value: str | None) -> datetime | None:
@@ -29,15 +31,32 @@ def _parse_z(value: str | None) -> datetime | None:
         return None
 
 
-def _speak_time(value: str | None) -> str | None:
+def _zone(tz_name: str | None) -> ZoneInfo | None:
+    name = (tz_name or "").strip()
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+
+
+def _speak_time(value: str | None, tz_name: str | None = None) -> str | None:
     parsed = _parse_z(value)
     if parsed is None:
         return None
-    hour = parsed.strftime("%I").lstrip("0") or "12"
-    return f"{parsed.strftime('%B')} {parsed.day} at {hour}:{parsed.strftime('%M %p')}"
+    zone = _zone(tz_name)
+    local = parsed.astimezone(zone) if zone is not None else parsed
+    hour = local.strftime("%I").lstrip("0") or "12"
+    stamp = f"{local.strftime('%B')} {local.day} at {hour}:{local.strftime('%M %p')}"
+    if zone is None:
+        stamp += " UTC"
+    return stamp
 
 
-def is_outdated(recorded_at: str | None, *, now: datetime | None = None) -> bool:
+def is_outdated(recorded_at: str | None, *, now: datetime | None = None, freshness: str | None = None) -> bool:
+    if str(freshness or "").strip() == "outdated":
+        return True
     parsed = _parse_z(recorded_at)
     if parsed is None:
         return False
@@ -45,20 +64,85 @@ def is_outdated(recorded_at: str | None, *, now: datetime | None = None) -> bool
     return (current - parsed).total_seconds() > OUTDATED_AFTER_S
 
 
+def _bool_text(value: Any) -> str | None:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value in (0, 1, "0", "1"):
+        return str(int(value))
+    return None
+
+
 def _value_text(metric: str | None, facts: dict[str, Any]) -> str | None:
     if metric == "bloodPressure":
         systolic = facts.get("systolic")
         diastolic = facts.get("diastolic")
         if systolic is None or diastolic is None:
-            value = facts.get("value")
-            if value in (None, ""):
-                return None
-            return str(value)
+            return None
         return f"{systolic}/{diastolic}"
     value = facts.get("value")
     if value in (None, ""):
         return None
+    flag = _bool_text(value)
+    if flag is not None and (
+        metric in {"charging", "fallDetected"} or str(metric or "").startswith("alarm_")
+    ):
+        return flag
     return str(value)
+
+
+def _safe(spoken: str) -> str | None:
+    clipped = spoken[:500]
+    lower = clipped.casefold()
+    if any(word in lower for word in FORBIDDEN_SPEECH):
+        return None
+    return clipped
+
+
+def _speak_one(
+    facts: dict[str, Any],
+    *,
+    metric: str | None,
+    now: datetime | None,
+    tz_name: str | None,
+) -> str | None:
+    chosen = metric or (str(facts.get("metric") or "") or None)
+    value = _value_text(chosen, facts)
+    if value is None:
+        return None
+    unit = metric_unit(chosen, str(facts.get("unit") or "") or None)
+    label = metric_label(chosen)
+    recorded_raw = str(facts.get("recordedAt") or "") or None
+    recorded = _speak_time(recorded_raw, tz_name)
+    spoken = f"Your latest recorded {label} is {value}"
+    if unit:
+        spoken += f" {unit}"
+    if recorded:
+        spoken += f", recorded {recorded}"
+    spoken += "."
+    if chosen in {"skinTemperatureC", "briefTemperature", "sensorTemperature"}:
+        spoken = spoken[:-1] + ". This is not a body temperature."
+    if chosen == "fallDetected" or str(chosen or "").startswith("alarm_"):
+        spoken = spoken[:-1] + ". This is a recorded flag, not a verified current emergency."
+    if is_outdated(recorded_raw, now=now, freshness=str(facts.get("freshness") or "") or None):
+        spoken = OUTDATED_PREFIX + spoken
+    return spoken
+
+
+def _caregiver_names(facts: dict[str, Any]) -> list[str]:
+    names: list[str] = []
+    raw = facts.get("caregivers")
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict):
+                name = str(item.get("displayName") or "").strip()
+            else:
+                name = str(item).strip()
+            if name and name not in names:
+                names.append(name)
+    one = str(facts.get("caregiver") or "").strip()
+    if one and one not in names:
+        names.append(one)
+    return names
 
 
 def speech_from_validated_response(
@@ -66,44 +150,40 @@ def speech_from_validated_response(
     *,
     metric: str | None = None,
     now: datetime | None = None,
+    tz_name: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Return (speech, error). Speech uses recorded facts only."""
     facts = body.get("facts") if isinstance(body.get("facts"), dict) else {}
     info_type = str(body.get("informationType") or "")
     if info_type == "caregiver_assignment":
-        names = facts.get("caregivers")
-        if isinstance(names, list):
-            clean = [str(item).strip() for item in names if str(item).strip()]
-        else:
-            one = str(facts.get("caregiver") or "").strip()
-            clean = [one] if one else []
-        if not clean:
+        names = _caregiver_names(facts)
+        if not names:
             return None, "empty_report"
-        if len(clean) == 1:
-            spoken = f"Your assigned caregiver is {clean[0]}."
-        else:
-            spoken = "Your assigned caregivers are " + ", ".join(clean[:-1]) + f", and {clean[-1]}."
-        recorded = _speak_time(str(facts.get("recordedAt") or "") or None)
+        spoken = "Assigned caregivers: " + ", ".join(names) + "."
+        recorded = _speak_time(str(facts.get("recordedAt") or "") or None, tz_name)
         if recorded:
             spoken = spoken[:-1] + f", recorded {recorded}."
         if is_outdated(str(facts.get("recordedAt") or "") or None, now=now):
             spoken = OUTDATED_PREFIX + spoken
-        return spoken[:500], None
+        safe = _safe(spoken)
+        return (safe, None) if safe else (None, "unsafe_speech")
 
-    chosen = metric or (str(facts.get("metric") or "") or None)
-    value = _value_text(chosen, facts)
-    if value is None:
+    measurements = facts.get("measurements")
+    if isinstance(measurements, list) and not metric:
+        parts: list[str] = []
+        for item in measurements:
+            if not isinstance(item, dict):
+                continue
+            piece = _speak_one(item, metric=str(item.get("metric") or "") or None, now=now, tz_name=tz_name)
+            if piece:
+                parts.append(piece)
+        if not parts:
+            return None, "empty_report"
+        safe = _safe(" ".join(parts))
+        return (safe, None) if safe else (None, "unsafe_speech")
+
+    spoken = _speak_one(facts, metric=metric, now=now, tz_name=tz_name)
+    if not spoken:
         return None, "empty_report"
-    unit = str(facts.get("unit") or METRIC_UNITS.get(chosen or "", "")).strip()
-    label = metric_label(chosen)
-    recorded_raw = str(facts.get("recordedAt") or "") or None
-    recorded = _speak_time(recorded_raw)
-    spoken = f"Your latest recorded {label} is {value}"
-    if unit:
-        spoken += f" {unit}"
-    if recorded:
-        spoken += f", recorded {recorded}"
-    spoken += "."
-    if is_outdated(recorded_raw, now=now):
-        spoken = OUTDATED_PREFIX + spoken
-    return spoken[:500], None
+    safe = _safe(spoken)
+    return (safe, None) if safe else (None, "unsafe_speech")

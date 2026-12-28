@@ -14,7 +14,7 @@
           "type": "portal_information_request",
           "order": 20,
           "informationType": "latest_sensor_measurement",
-          "sensorType": "jstyle",
+          "sensorType": "j_style",
           "metric": "heartRate"
         }
       ]
@@ -29,7 +29,7 @@
           "type": "portal_information_request",
           "order": 20,
           "informationType": "latest_sensor_measurement",
-          "sensorType": "jstyle",
+          "sensorType": "j_style",
           "metric": "bloodPressure"
         }
       ]
@@ -44,7 +44,7 @@
           "type": "portal_information_request",
           "order": 20,
           "informationType": "latest_sensor_measurement",
-          "sensorType": "jstyle",
+          "sensorType": "j_style",
           "metric": "spo2"
         }
       ]
@@ -59,8 +59,8 @@
           "type": "portal_information_request",
           "order": 20,
           "informationType": "latest_sensor_measurement",
-          "sensorType": "jstyle",
-          "metric": "skinTemperature"
+          "sensorType": "j_style",
+          "metric": "skinTemperatureC"
         }
       ]
     },
@@ -74,7 +74,7 @@
           "type": "portal_information_request",
           "order": 20,
           "informationType": "latest_sensor_measurement",
-          "sensorType": "jstyle",
+          "sensorType": "j_style",
           "metric": "hrv"
         }
       ]
@@ -89,7 +89,7 @@
           "type": "portal_information_request",
           "order": 20,
           "informationType": "latest_sensor_measurement",
-          "sensorType": "jstyle",
+          "sensorType": "j_style",
           "metric": "steps"
         }
       ]
@@ -133,7 +133,7 @@
           "order": 20,
           "informationType": "latest_sensor_measurement",
           "sensorType": "homey",
-          "metric": "measurement"
+          "metric": "measure_temperature"
         }
       ]
     }

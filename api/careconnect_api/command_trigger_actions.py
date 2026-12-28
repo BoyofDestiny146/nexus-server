@@ -191,6 +191,7 @@ def normalize_actions(
                 information_type=raw.get("informationType") or raw.get("information_type"),
                 metric=raw.get("metric"),
                 sensor_type=raw.get("sensorType") or raw.get("sensor_type"),
+                registered_device_id=raw.get("registeredDeviceId") or raw.get("registered_device_id"),
                 device_id=raw.get("deviceId") or raw.get("device_id"),
             )
             action["informationType"] = selectors["informationType"]
@@ -198,8 +199,8 @@ def normalize_actions(
                 action["metric"] = selectors["metric"]
             if selectors.get("sensorType"):
                 action["sensorType"] = selectors["sensorType"]
-            if selectors.get("deviceId"):
-                action["deviceId"] = selectors["deviceId"]
+            if selectors.get("registeredDeviceId"):
+                action["registeredDeviceId"] = selectors["registeredDeviceId"]
         cleaned.append(action)
     cleaned.sort(key=lambda item: int(item["order"]))
     if library_type == LIBRARY_CARE and not any(

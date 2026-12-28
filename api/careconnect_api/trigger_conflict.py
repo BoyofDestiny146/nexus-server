@@ -1,7 +1,8 @@
 """Resolve Calendar Display versus Portal information requests.
 
-"What is my next appointment?" asks for authorized information.
-"Show my calendar on the display." keeps the Calendar Display / Revel action.
+"When is my next appointment?" is an information question. It must not fire
+Calendar Display, so existing Google Calendar grounding can answer.
+"Show my calendar on the television." keeps the Calendar Display / Revel action.
 Ambiguous requests ask for clarification. Existing Revel commands stay intact.
 """
 from __future__ import annotations
@@ -22,12 +23,18 @@ _DISPLAY_TOKENS = {
     "zone",
     "open",
     "put",
+    "television",
+    "tv",
 }
 _DISPLAY_PHRASES = (
     "on the display",
     "on my display",
     "on the screen",
     "on my screen",
+    "on the television",
+    "on my television",
+    "on the tv",
+    "on my tv",
     "calendar display",
 )
 _INFO_TOKENS = {
@@ -46,7 +53,28 @@ _INFO_PHRASES = (
     "tell me",
     "my next",
     "next appointment",
+    "do i have",
 )
+_CALENDAR_WORDS = {
+    "appointment",
+    "appointments",
+    "calendar",
+    "meeting",
+    "meetings",
+    "schedule",
+    "scheduled",
+}
+_QUESTION_TOKENS = {
+    "do",
+    "does",
+    "did",
+    "is",
+    "are",
+    "can",
+    "could",
+    "have",
+    "has",
+}
 
 
 def classify_request_intent(utterance: str) -> str:
@@ -61,6 +89,20 @@ def classify_request_intent(utterance: str) -> str:
     if display and information:
         return "ambiguous"
     return "ambiguous"
+
+
+def appointment_question_skips_calendar_display(utterance: str) -> bool:
+    """True when an appointment question must not fire Calendar Display."""
+    intent = classify_request_intent(utterance)
+    if intent == "display":
+        return False
+    if intent == "information":
+        return True
+    text = " ".join(tokenize(utterance))
+    tokens = set(text.split())
+    calendarish = bool(tokens & _CALENDAR_WORDS)
+    questionish = (utterance or "").strip().endswith("?") or bool(tokens & _QUESTION_TOKENS)
+    return calendarish and questionish
 
 
 def _actions(trigger: dict[str, Any]) -> list[dict[str, Any]]:
@@ -153,6 +195,19 @@ def resolve_calendar_information_conflict(
             "trigger": None,
             "spokenResponse": CLARIFY_SPEECH,
             "handled": True,
+        }
+
+    # Calendar Display keyword phrases include "appointment". An information
+    # question must fall through so existing Google Calendar grounding can run.
+    if calendar_hits and appointment_question_skips_calendar_display(utterance):
+        return {
+            **current,
+            "matched": False,
+            "ambiguous": False,
+            "reason": "calendar_information",
+            "trigger": None,
+            "spokenResponse": None,
+            "handled": False,
         }
 
     return current

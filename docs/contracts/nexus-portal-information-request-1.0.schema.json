@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://nexus.warehouse-13.biz/contracts/nexus-portal-information-request-1.0.schema.json",
   "title": "Nexus Portal information request",
-  "description": "Nexus to BridgingCare request. Supported types are latest_sensor_measurement and caregiver_assignment. Optional metric, sensorType, and deviceId selectors are pending Henry confirmation of the metric enum. Live POST stays disabled until Ted authorizes integration testing. Existing assessment, escalation, and trigger-report contracts are unchanged.",
+  "description": "Nexus to BridgingCare request. Supported types are latest_sensor_measurement and caregiver_assignment. Optional metric, sensorType, and registeredDeviceId are allowed only with latest_sensor_measurement. Unknown fields are rejected. companionId is the stored BridgingCare companion registeredDeviceId. Live POST stays disabled until Ted authorizes integration testing.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -20,7 +20,7 @@
     "schemaVersion": { "const": "1.0" },
     "requestId": { "type": "string", "minLength": 1, "maxLength": 64 },
     "correlationId": { "type": "string", "minLength": 1, "maxLength": 64 },
-    "companionId": { "type": "string", "pattern": "^(?:Nx-[A-Za-z0-9]+|(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})$" },
+    "companionId": { "type": "string", "minLength": 1, "maxLength": 64 },
     "accountId": { "type": "string", "format": "uuid" },
     "clientId": { "type": "string", "format": "uuid" },
     "informationType": {
@@ -31,9 +31,27 @@
       ]
     },
     "metric": { "type": "string", "minLength": 1, "maxLength": 64 },
-    "sensorType": { "type": "string", "enum": ["jstyle", "bio_ev", "homey"] },
-    "deviceId": { "type": "string", "minLength": 1, "maxLength": 80 },
-    "generatedAt": { "type": "string" },
-    "expiresAt": { "type": "string" }
+    "sensorType": {
+      "type": "string",
+      "enum": [
+        "j_style",
+        "bio_ev",
+        "brief",
+        "homey",
+        "smokeAlarm",
+        "doorWindow",
+        "motionDetector",
+        "heatDetector",
+        "airQualitySensor",
+        "tempHumidity",
+        "vibrationSensor",
+        "waterLeakSensor",
+        "smartButton",
+        "unknown"
+      ]
+    },
+    "registeredDeviceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "generatedAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$" },
+    "expiresAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$" }
   }
 }

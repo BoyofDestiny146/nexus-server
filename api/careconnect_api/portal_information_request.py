@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -19,7 +20,14 @@ from .bridgingcare_events import mapping_for_agent
 from .conversation_triggers import authorized_resident_id, resolve_agent_type
 from .models import AiAgent, CcPortalInformationRequest
 from .portal_information_http import portal_information_execute_enabled, post_portal_information
-from .portal_information_metrics import normalize_portal_selectors
+from .portal_information_metrics import (
+    COMPANION_ID_MAX,
+    REQUEST_ID_MAX,
+    REQUEST_TTL_S,
+    normalize_companion_id,
+    normalize_portal_selectors,
+    sensor_type_matches_device,
+)
 from .portal_information_mock import mock_portal_information, parse_adapter_body
 from .portal_information_speech import (
     UNAVAILABLE_SPEECH,
@@ -30,8 +38,6 @@ log = logging.getLogger("portal_information_request")
 
 UNAUTHORIZED_SPEECH = "I cannot retrieve that portal information."
 EXPIRED_SPEECH = "That portal request expired before the answer arrived."
-REQUEST_TTL_S = 30
-
 # Ids sent to BridgingCare.
 BRIDGINGCARE_REQUEST_FIELDS = (
     "schemaVersion",
@@ -47,7 +53,11 @@ BRIDGINGCARE_REQUEST_FIELDS = (
 OPTIONAL_BRIDGINGCARE_FIELDS = (
     "metric",
     "sensorType",
-    "deviceId",
+    "registeredDeviceId",
+)
+ALLOWED_REQUEST_FIELDS = set(BRIDGINGCARE_REQUEST_FIELDS) | set(OPTIONAL_BRIDGINGCARE_FIELDS)
+ISO_UTC_Z = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z$"
 )
 # Ids that stay inside Nexus.
 INTERNAL_CONTEXT_FIELDS = (
@@ -64,7 +74,7 @@ def _now() -> datetime:
 
 
 def _now_z() -> str:
-    return _now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return _now().replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _parse_z(value: str | None) -> datetime | None:
@@ -98,12 +108,16 @@ async def build_request_context(
     metric: str | None = None,
     sensor_type: str | None = None,
     device_id: str | None = None,
+    registered_device_id: str | None = None,
+    request_id: str | None = None,
+    correlation_id: str | None = None,
 ) -> dict[str, Any]:
     """Build context from server-side associations only."""
     selectors = normalize_portal_selectors(
         information_type=information_type,
         metric=metric,
         sensor_type=sensor_type,
+        registered_device_id=registered_device_id,
         device_id=device_id,
     )
     agent = await db.get(AiAgent, agent_id)
@@ -115,8 +129,13 @@ async def build_request_context(
         raise ValueError("authorized resident is missing")
     mapped = await mapping_for_agent(db, agent_id)
     expires = _now() + timedelta(seconds=REQUEST_TTL_S)
-    request_id = f"pir-{uuid.uuid4().hex}"
-    correlation_id = f"corr-{uuid.uuid4().hex}"
+    kept_request = str(request_id or "").strip()
+    kept_correlation = str(correlation_id or "").strip()
+    request_id = kept_request[:REQUEST_ID_MAX] if kept_request else f"pir-{uuid.uuid4().hex}"[:REQUEST_ID_MAX]
+    correlation_id = (
+        kept_correlation[:REQUEST_ID_MAX] if kept_correlation else f"corr-{uuid.uuid4().hex}"[:REQUEST_ID_MAX]
+    )
+    companion_id = normalize_companion_id(mapped.companion_id if mapped is not None else None)
     context = {
         "requestId": request_id,
         "correlationId": correlation_id,
@@ -128,13 +147,13 @@ async def build_request_context(
         "informationType": selectors["informationType"],
         "metric": selectors["metric"],
         "sensorType": selectors["sensorType"],
-        "deviceId": selectors["deviceId"],
+        "registeredDeviceId": selectors["registeredDeviceId"],
         "timestamp": _now_z(),
-        "expiration": expires.isoformat().replace("+00:00", "Z"),
+        "expiration": expires.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "accountId": mapped.account_id if mapped is not None else None,
         "clientId": mapped.client_id if mapped is not None else None,
-        "companionId": mapped.companion_id if mapped is not None else None,
-        "mapped": mapped is not None,
+        "companionId": companion_id,
+        "mapped": mapped is not None and companion_id is not None,
     }
     return context
 
@@ -156,8 +175,15 @@ def bridgingcare_request_payload(context: dict[str, Any]) -> dict[str, Any]:
         payload["metric"] = context["metric"]
     if context.get("sensorType"):
         payload["sensorType"] = context["sensorType"]
-    if context.get("deviceId"):
-        payload["deviceId"] = context["deviceId"]
+    if context.get("registeredDeviceId"):
+        payload["registeredDeviceId"] = context["registeredDeviceId"]
+    extra = set(payload) - ALLOWED_REQUEST_FIELDS
+    if extra:
+        raise ValueError("unknown portal information request field")
+    if not ISO_UTC_Z.fullmatch(str(payload["generatedAt"])) or not ISO_UTC_Z.fullmatch(str(payload["expiresAt"])):
+        raise ValueError("generatedAt and expiresAt must be UTC ISO-8601 ending in Z")
+    if not payload.get("companionId") or len(str(payload["companionId"])) > COMPANION_ID_MAX:
+        raise ValueError("companionId must be the stored BridgingCare registeredDeviceId")
     return payload
 
 
@@ -182,7 +208,7 @@ async def _store_request(
         information_type=str(context["informationType"]),
         metric=context.get("metric"),
         sensor_type=context.get("sensorType"),
-        device_id=context.get("deviceId"),
+        device_id=context.get("registeredDeviceId"),
         account_id=context.get("accountId"),
         client_id=context.get("clientId"),
         companion_id=context.get("companionId"),
@@ -215,22 +241,18 @@ def validate_portal_response(
         return None, "resident_mismatch"
     if str(body.get("informationType") or "") != str(context["informationType"]):
         return None, "information_type_mismatch"
-    expected_metric = context.get("metric")
-    if expected_metric:
-        got_metric = body.get("metric")
-        facts = body.get("facts") if isinstance(body.get("facts"), dict) else {}
-        if got_metric in (None, ""):
-            got_metric = facts.get("metric")
-        if str(got_metric or "") != str(expected_metric):
-            return None, "metric_mismatch"
+    facts = body.get("facts") if isinstance(body.get("facts"), dict) else {}
+    status = str(body.get("status") or "")
+    generated_raw = str(body.get("generatedAt") or "")
+    if generated_raw and not ISO_UTC_Z.fullmatch(generated_raw):
+        return None, "invalid_json"
     expires = _parse_z(str(context.get("expiration")))
     current = now or _now()
     if expires is not None and current > expires:
         return None, "expired"
-    generated = _parse_z(str(body.get("generatedAt") or ""))
+    generated = _parse_z(generated_raw)
     if generated is not None and expires is not None and generated > expires:
         return None, "expired"
-    status = str(body.get("status") or "")
     if status == "unavailable":
         return body, "unavailable"
     if status == "unauthorized":
@@ -239,6 +261,30 @@ def validate_portal_response(
         return body, "expired"
     if status != "ok":
         return None, "api_failure"
+    if body.get("error") is not None:
+        return None, "invalid_facts"
+    expected_metric = context.get("metric")
+    if expected_metric:
+        got_metric = facts.get("metric")
+        measurements = facts.get("measurements")
+        if got_metric in (None, "") and isinstance(measurements, list) and len(measurements) == 1:
+            got_metric = measurements[0].get("metric") if isinstance(measurements[0], dict) else None
+        if str(got_metric or "") != str(expected_metric):
+            return None, "metric_mismatch"
+        if expected_metric == "bloodPressure" and (
+            facts.get("systolic") is None or facts.get("diastolic") is None
+        ):
+            return None, "metric_mismatch"
+    expected_sensor = context.get("sensorType")
+    if expected_sensor and facts.get("deviceType"):
+        if not sensor_type_matches_device(str(expected_sensor), str(facts.get("deviceType"))):
+            return None, "sensor_mismatch"
+    expected_device = context.get("registeredDeviceId")
+    if expected_device and facts.get("registeredDeviceId"):
+        if str(facts.get("registeredDeviceId")) != str(expected_device):
+            return None, "device_mismatch"
+    if facts.get("source") not in (None, "", "recorded") and not isinstance(facts.get("measurements"), list):
+        return None, "invalid_facts"
     return body, None
 
 
@@ -287,6 +333,9 @@ async def execute_portal_information_request(
     metric: str | None = None,
     sensor_type: str | None = None,
     device_id: str | None = None,
+    registered_device_id: str | None = None,
+    request_id: str | None = None,
+    correlation_id: str | None = None,
 ) -> dict[str, Any]:
     context = await build_request_context(
         db,
@@ -297,6 +346,9 @@ async def execute_portal_information_request(
         metric=metric,
         sensor_type=sensor_type,
         device_id=device_id,
+        registered_device_id=registered_device_id,
+        request_id=request_id,
+        correlation_id=correlation_id,
     )
     adapter = "http" if portal_information_execute_enabled() else "mock"
     if not context.get("mapped"):
@@ -341,7 +393,18 @@ async def execute_portal_information_request(
             session_connected=session_connected,
             adapter=adapter,
         )
-    if error in {"unavailable", "disconnect", "timeout", "network", "rate_limited", "live_disabled", "no_ingest_url"}:
+    if error in {
+        "unavailable",
+        "disconnect",
+        "timeout",
+        "network",
+        "rate_limited",
+        "live_disabled",
+        "no_ingest_url",
+        "no_portal_information_url",
+        "credential_not_configured",
+        "duplicate_request",
+    }:
         spoken = UNAVAILABLE_SPEECH
         status = "unavailable" if error != "disconnect" else "disconnect"
         await _store_request(
@@ -359,7 +422,7 @@ async def execute_portal_information_request(
             session_connected=session_connected,
             adapter=adapter,
         )
-    if error == "http_401" or http_status in {401, 403}:
+    if error in {"http_401", "unauthorized"} or http_status in {401, 403, 409}:
         spoken = UNAUTHORIZED_SPEECH
         await _store_request(db, context, status="unauthorized", spoken=spoken, response={"reason": "unauthorized"})
         return _result(
@@ -489,7 +552,7 @@ def _public_context(context: dict[str, Any]) -> dict[str, Any]:
         "informationType": context.get("informationType"),
         "metric": context.get("metric"),
         "sensorType": context.get("sensorType"),
-        "deviceId": context.get("deviceId"),
+        "registeredDeviceId": context.get("registeredDeviceId"),
         "timestamp": context.get("timestamp"),
         "expiration": context.get("expiration"),
     }

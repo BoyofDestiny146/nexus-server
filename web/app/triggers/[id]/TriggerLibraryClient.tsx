@@ -27,6 +27,7 @@ interface TriggerAction {
   informationType?: string;
   metric?: string;
   sensorType?: string;
+  registeredDeviceId?: string;
   deviceId?: string;
   messageText?: string;
   mediaId?: string;
@@ -63,6 +64,105 @@ interface LibraryDetail {
 interface Meta {
   commands: string[];
   matchingMethods: string[];
+  portalSensorTypes?: string[];
+  portalSensorTypeLabels?: Record<string, string>;
+  portalMetrics?: Record<string, string[]>;
+}
+
+const HOMEY_SENSOR_TYPES = new Set([
+  "homey",
+  "smokeAlarm",
+  "doorWindow",
+  "motionDetector",
+  "heatDetector",
+  "airQualitySensor",
+  "tempHumidity",
+  "vibrationSensor",
+  "waterLeakSensor",
+  "smartButton",
+]);
+
+const SENSOR_LABELS: Record<string, string> = {
+  j_style: "J-Style",
+  bio_ev: "Bio-EV",
+  brief: "Brief",
+  homey: "Homey",
+  smokeAlarm: "Smoke alarm",
+  doorWindow: "Door / window",
+  motionDetector: "Motion detector",
+  heatDetector: "Heat detector",
+  airQualitySensor: "Air quality sensor",
+  tempHumidity: "Temperature / humidity",
+  vibrationSensor: "Vibration sensor",
+  waterLeakSensor: "Water leak sensor",
+  smartButton: "Smart button",
+  unknown: "Unknown",
+};
+
+const METRIC_LABELS: Record<string, string> = {
+  heartRate: "Heart rate",
+  bloodPressure: "Blood pressure",
+  spo2: "Blood oxygen",
+  skinTemperatureC: "Skin temperature",
+  hrv: "HRV",
+  steps: "Steps",
+  battery: "Battery",
+  calories: "Calories",
+  distance: "Distance",
+  charging: "Charging",
+  activity: "Activity",
+  sleep: "Sleep",
+  briefTemperature: "Brief temperature",
+  briefHumidity: "Brief humidity",
+  sensorTemperature: "Sensor temperature",
+  remainingBattery: "Remaining battery",
+  positionForwardBackward: "Forward / backward position",
+  positionLeftRight: "Left / right position",
+  positionRotation: "Rotation",
+  activityStatus: "Activity status",
+  nh3DensityPpm: "Ammonia density",
+  fallDetected: "Recorded fall flag",
+  minG: "Minimum g",
+  impactG: "Impact g",
+  lowGDurationMs: "Low-g duration",
+  impactAfterLowGMs: "Impact after low-g",
+  pitchDelta: "Pitch delta",
+  rollDelta: "Roll delta",
+  settleDelayMs: "Settle delay",
+  settledMeanG: "Settled mean g",
+  settledStdG: "Settled standard g",
+  settledPitch: "Settled pitch",
+  settledRoll: "Settled roll",
+  measure_temperature: "Temperature",
+  measure_humidity: "Humidity",
+  measure_battery: "Battery",
+  alarm_motion: "Motion alarm state",
+  alarm_contact: "Contact alarm state",
+  alarm_smoke: "Smoke alarm state",
+  alarm_heat: "Heat alarm state",
+  alarm_water: "Water alarm state",
+  alarm_tamper: "Tamper alarm state",
+  alarm_generic: "Alarm state",
+  measure_luminance: "Luminance",
+  measure_pressure: "Pressure",
+  measure_co2: "Carbon dioxide",
+  measure_pm25: "PM2.5",
+  measure_tvoc: "TVOC",
+  measure_noise: "Noise",
+  measure_gust_strength: "Gust strength",
+  measure_wind_strength: "Wind strength",
+  measure_ultraviolet: "Ultraviolet",
+  measure_gust_angle: "Gust angle",
+  measure_wind_angle: "Wind angle",
+  measure_rain: "Rain",
+};
+
+function metricsForSensor(meta: Meta | null, sensorType: string): string[] {
+  const table = meta?.portalMetrics || {};
+  if (table[sensorType]?.length) return table[sensorType];
+  if (sensorType === "brief" && table.bio_ev?.length) return table.bio_ev;
+  if (HOMEY_SENSOR_TYPES.has(sensorType) && table.homey?.length) return table.homey;
+  return [];
 }
 
 const MESSAGE_COMMANDS = new Set(["revel_show_message", "nexus_show_message"]);
@@ -89,9 +189,9 @@ const EMPTY = {
   portalQuestion: "",
   portalRequest: false,
   informationType: "latest_sensor_measurement",
-  sensorType: "jstyle",
+  sensorType: "j_style",
   metric: "heartRate",
-  deviceId: "",
+  registeredDeviceId: "",
   showAdvanced: false,
   priority: 0,
   cooldownSeconds: 0,
@@ -191,9 +291,9 @@ function LibraryView() {
       portalQuestion: portal?.question || "",
       portalRequest: Boolean(portalRequest),
       informationType: portalRequest?.informationType || "latest_sensor_measurement",
-      sensorType: portalRequest?.sensorType || "jstyle",
+      sensorType: portalRequest?.sensorType || "j_style",
       metric: portalRequest?.metric || "heartRate",
-      deviceId: portalRequest?.deviceId || "",
+      registeredDeviceId: portalRequest?.registeredDeviceId || portalRequest?.deviceId || "",
       showAdvanced: false,
       priority: item.priority,
       cooldownSeconds: item.cooldownSeconds,
@@ -229,7 +329,7 @@ function LibraryView() {
       if (form.informationType === "latest_sensor_measurement") {
         portalAction.sensorType = form.sensorType;
         portalAction.metric = form.metric;
-        if (form.deviceId.trim()) portalAction.deviceId = form.deviceId.trim();
+        if (form.registeredDeviceId.trim()) portalAction.registeredDeviceId = form.registeredDeviceId.trim();
       }
       actions.push(portalAction);
     }
@@ -406,45 +506,22 @@ function LibraryView() {
                     <>
                       <select className="input" value={form.sensorType} onChange={(e) => {
                         const sensorType = e.target.value;
-                        const metric = sensorType === "bio_ev" ? "briefTemperature" : sensorType === "homey" ? "measurement" : "heartRate";
-                        setForm({ ...form, sensorType, metric });
+                        const metrics = metricsForSensor(meta, sensorType);
+                        setForm({ ...form, sensorType, metric: metrics[0] || "" });
                       }} aria-label="Portal sensor type">
-                        <option value="jstyle">J-Style</option>
-                        <option value="bio_ev">Bio-EV</option>
-                        <option value="homey">Homey</option>
+                        {(meta?.portalSensorTypes || Object.keys(SENSOR_LABELS)).map((sensorType) => (
+                          <option key={sensorType} value={sensorType}>{meta?.portalSensorTypeLabels?.[sensorType] || SENSOR_LABELS[sensorType] || sensorType}</option>
+                        ))}
                       </select>
                       <select className="input" value={form.metric} onChange={(e) => setForm({ ...form, metric: e.target.value })} aria-label="Portal metric">
-                        {form.sensorType === "jstyle" && (
-                          <>
-                            <option value="heartRate">Heart rate</option>
-                            <option value="bloodPressure">Blood pressure</option>
-                            <option value="spo2">Blood oxygen</option>
-                            <option value="skinTemperature">Skin temperature</option>
-                            <option value="hrv">HRV</option>
-                            <option value="steps">Steps</option>
-                            <option value="activity">Activity</option>
-                          </>
-                        )}
-                        {form.sensorType === "bio_ev" && (
-                          <>
-                            <option value="briefTemperature">Brief temperature</option>
-                            <option value="briefHumidity">Brief humidity</option>
-                            <option value="sensorTemperature">Sensor temperature</option>
-                            <option value="activityStatus">Activity status</option>
-                            <option value="fallDetected">Fall detected</option>
-                          </>
-                        )}
-                        {form.sensorType === "homey" && (
-                          <>
-                            <option value="measurement">Recorded measurement</option>
-                            <option value="activity">Activity</option>
-                          </>
-                        )}
+                        {metricsForSensor(meta, form.sensorType).map((metric) => (
+                          <option key={metric} value={metric}>{METRIC_LABELS[metric] || metric}</option>
+                        ))}
                       </select>
-                      <input className="input" placeholder="Optional authorized device id" value={form.deviceId} onChange={(e) => setForm({ ...form, deviceId: e.target.value })} aria-label="Authorized device id" />
+                      <input className="input" placeholder="Optional authorized registered device id" value={form.registeredDeviceId} onChange={(e) => setForm({ ...form, registeredDeviceId: e.target.value })} aria-label="Authorized registered device id" />
                     </>
                   )}
-                  <p className="text-[12px] text-slate-muted">Appointments, daily schedules, and reminders stay on Google Calendar and Calendar Display. Metric names are pending BridgingCare Henry confirmation. This is a request and response, not an escalation or caregiver notification.</p>
+                  <p className="text-[12px] text-slate-muted">Appointments, daily schedules, and reminders stay on Google Calendar and Calendar Display. Sensor type and metric values are the BridgingCare contract names. Do not store another resident&apos;s device id in a reusable master library. This is a request and response, not an escalation or caregiver notification.</p>
                 </>
               )}
               <label className="flex items-center gap-2 text-[13px]">
