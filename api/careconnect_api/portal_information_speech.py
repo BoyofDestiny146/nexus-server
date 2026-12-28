@@ -72,13 +72,31 @@ def _bool_text(value: Any) -> str | None:
     return None
 
 
+_SPOKEN_UNITS = {
+    "bpm": "beats per minute",
+    "%": "percent",
+    "mmHg": "millimeters of mercury",
+    "°C": "degrees Celsius",
+    "°F": "degrees Fahrenheit",
+    "ms": "milliseconds",
+    "kcal": "kilocalories",
+}
+
+
+def _spoken_unit(unit: str) -> str:
+    raw = (unit or "").strip()
+    if raw in {"recorded", "state"}:
+        return ""
+    return _SPOKEN_UNITS.get(raw, raw)
+
+
 def _value_text(metric: str | None, facts: dict[str, Any]) -> str | None:
     if metric == "bloodPressure":
         systolic = facts.get("systolic")
         diastolic = facts.get("diastolic")
         if systolic is None or diastolic is None:
             return None
-        return f"{systolic}/{diastolic}"
+        return f"{systolic} over {diastolic}"
     value = facts.get("value")
     if value in (None, ""):
         return None
@@ -109,7 +127,7 @@ def _speak_one(
     value = _value_text(chosen, facts)
     if value is None:
         return None
-    unit = metric_unit(chosen, str(facts.get("unit") or "") or None)
+    unit = _spoken_unit(metric_unit(chosen, str(facts.get("unit") or "") or None))
     label = metric_label(chosen)
     recorded_raw = str(facts.get("recordedAt") or "") or None
     recorded = _speak_time(recorded_raw, tz_name)

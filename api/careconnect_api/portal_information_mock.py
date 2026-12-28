@@ -12,6 +12,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .portal_information_metrics import (
+    BRIEF_METRICS,
+    HOMEY_METRICS,
+    JSTYLE_METRICS,
+    METRIC_UNITS,
     SUPPORTED_INFORMATION_TYPES,
     UNSUPPORTED_PORTAL_TYPES,
     sensor_type_matches_device,
@@ -215,6 +219,114 @@ SYNTHETIC_FACTS: dict[tuple[str, str], dict[str, Any]] = {
         },
     },
 }
+
+
+_STRING_METRICS = {
+    "positionForwardBackward",
+    "positionLeftRight",
+    "positionRotation",
+    "activityStatus",
+}
+_BOOL_METRICS = {"charging"}
+_DEFAULT_VALUES = {
+    "battery": 91,
+    "calories": 340,
+    "distance": 820,
+    "remainingBattery": 77,
+    "sensorTemperature": 97.4,
+    "nh3DensityPpm": 0.4,
+    "minG": 0.2,
+    "impactG": 1.1,
+    "lowGDurationMs": 40,
+    "impactAfterLowGMs": 12,
+    "pitchDelta": 3,
+    "rollDelta": 2,
+    "settleDelayMs": 80,
+    "settledMeanG": 1.0,
+    "settledStdG": 0.02,
+    "settledPitch": 4,
+    "settledRoll": 1,
+    "measure_humidity": 44,
+    "measure_luminance": 120,
+    "measure_pressure": 1012,
+    "measure_co2": 610,
+    "measure_pm25": 8,
+    "measure_tvoc": 90,
+    "measure_noise": 38,
+    "measure_gust_strength": 2,
+    "measure_wind_strength": 1,
+    "measure_ultraviolet": 1,
+    "measure_gust_angle": 180,
+    "measure_wind_angle": 170,
+    "measure_rain": 0,
+}
+
+
+def _synthetic_value(metric: str) -> Any:
+    if metric in _BOOL_METRICS or metric.startswith("alarm_"):
+        return False
+    if metric == "fallDetected":
+        return 0
+    if metric in _STRING_METRICS:
+        return "recorded"
+    return _DEFAULT_VALUES.get(metric, 1)
+
+
+def _synthetic_unit(metric: str) -> str:
+    if metric in METRIC_UNITS:
+        return METRIC_UNITS[metric]
+    if metric in _BOOL_METRICS or metric.startswith("alarm_"):
+        return "state"
+    return "recorded"
+
+
+def _complete_metric_catalog(
+    catalog: dict[str, Any],
+    *,
+    jstyle_device: str,
+    brief_device: str,
+    homey_device: str,
+    recorded_at: str,
+) -> None:
+    metrics = catalog.setdefault("metrics", {})
+    families = (
+        (JSTYLE_METRICS, "j_style", "j_style", jstyle_device),
+        (BRIEF_METRICS, "bio_ev", "bio_ev", brief_device),
+        (HOMEY_METRICS, "homey", "homey", homey_device),
+    )
+    for family, sensor, device_type, device_id in families:
+        for metric in family:
+            if (sensor, metric) in metrics:
+                continue
+            if metric == "bloodPressure":
+                metrics[(sensor, metric)] = _fact(
+                    metric,
+                    unit="mmHg",
+                    recorded_at=recorded_at,
+                    device_type=device_type,
+                    registered_device_id=device_id,
+                    systolic=120,
+                    diastolic=80,
+                )
+                continue
+            stored_device_type = "motionDetector" if metric == "alarm_motion" else device_type
+            metrics[(sensor, metric)] = _fact(
+                metric,
+                value=_synthetic_value(metric),
+                unit=_synthetic_unit(metric),
+                recorded_at=recorded_at,
+                device_type=stored_device_type,
+                registered_device_id=device_id,
+            )
+
+
+_complete_metric_catalog(
+    SYNTHETIC_FACTS[(ACCOUNT_A, CLIENT_A)],
+    jstyle_device="SYNTH-JSTYLE-1",
+    brief_device="SYNTH-BRIEF-1",
+    homey_device="homey:cloud-synth:sensor:temp-1",
+    recorded_at="2026-12-28T15:00:00Z",
+)
 
 
 def reset_mock() -> None:

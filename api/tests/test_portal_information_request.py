@@ -101,8 +101,11 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-HEART_SPEECH = "Your latest recorded heart rate is 72 bpm, recorded December 28 at 3:30 PM UTC."
-HEART_SPEECH_B = "Your latest recorded heart rate is 68 bpm, recorded December 28 at 4:00 PM UTC."
+HEART_SPEECH = "Your latest recorded heart rate is 72 beats per minute, recorded December 28 at 3:30 PM UTC."
+HEART_SPEECH_B = "Your latest recorded heart rate is 68 beats per minute, recorded December 28 at 4:00 PM UTC."
+OXYGEN_SPEECH = "Your latest recorded blood oxygen is 97 percent, recorded December 28 at 3:30 PM UTC."
+PRESSURE_SPEECH = "Your latest recorded blood pressure is 120 over 80 millimeters of mercury, recorded December 28 at 3:30 PM UTC."
+HUMIDITY_SPEECH = "Your latest recorded brief humidity is 61 percent, recorded December 28 at 3:10 PM UTC."
 
 
 async def _assign_info_library(client: AsyncClient, token: str, agent_id: str, phrases: list[str] | None = None) -> int:
@@ -835,17 +838,35 @@ async def test_basic_portal_information_fixture_stays_inactive(
     assert fixture["name"] == "Basic Portal Information"
     assert fixture["enabled"] is False
     names = {item["name"] for item in fixture["triggers"]}
+    phrases = [phrase for item in fixture["triggers"] for phrase in item["phrases"]]
     assert {
         "Heart rate",
         "Blood pressure",
         "Blood oxygen",
         "Skin temperature",
-        "HRV",
+        "Heart rate variability",
         "Steps",
+        "Sleep",
         "Assigned caregivers",
-        "Bio-EV brief temperature",
-        "Homey measurement",
+        "Briefs sensor humidity",
+        "Room temperature",
+        "Movement",
+        "Sensor battery",
     } <= names
+    assert phrases == [
+        "What is my heart rate?",
+        "What was my last blood pressure?",
+        "What is my blood oxygen?",
+        "What was my skin temperature?",
+        "What is my heart rate variability?",
+        "How many steps have I taken?",
+        "How much sleep was recorded?",
+        "Who are my assigned caregivers?",
+        "What is the briefs sensor humidity?",
+        "What is the room temperature?",
+        "Was movement recorded?",
+        "What is the sensor battery level?",
+    ]
     created = await create_inactive_basic_portal_information_library(db_session)
     assert created["enabled"] is False
     detail = await client.get(f"/api/trigger-libraries/{created['id']}", headers=_auth(admin_token))
@@ -939,7 +960,7 @@ def test_outdated_measurement_is_identified():
     assert error is None
     assert spoken is not None
     assert spoken.startswith("This measurement is outdated.")
-    assert "72 bpm" in spoken
+    assert "72 beats per minute" in spoken
     assert "diagnos" not in spoken.casefold()
 
 
@@ -1047,8 +1068,41 @@ async def test_final_contract_payload_facts_and_http_errors(
         session_id="sess-bp-2",
         device_mac=MAC,
     )
-    assert "120/80" in (pressure["spokenResponse"] or "")
-    assert "mmHg" in (pressure["spokenResponse"] or "")
+    assert pressure["spokenResponse"] == PRESSURE_SPEECH
+    assert "120/80" not in (pressure["spokenResponse"] or "")
+    assert "mmHg" not in (pressure["spokenResponse"] or "")
+
+    oxygen, oxygen_error = speech_from_validated_response(
+        {
+            "informationType": "latest_sensor_measurement",
+            "facts": {
+                "metric": "spo2",
+                "value": 97,
+                "unit": "%",
+                "recordedAt": "2026-12-28T15:30:00Z",
+            },
+        },
+        metric="spo2",
+    )
+    assert oxygen_error is None
+    assert oxygen == OXYGEN_SPEECH
+    assert "%" not in (oxygen or "")
+
+    humidity, humidity_error = speech_from_validated_response(
+        {
+            "informationType": "latest_sensor_measurement",
+            "facts": {
+                "metric": "briefHumidity",
+                "value": 61,
+                "unit": "%",
+                "recordedAt": "2026-12-28T15:10:00Z",
+            },
+        },
+        metric="briefHumidity",
+    )
+    assert humidity_error is None
+    assert humidity == HUMIDITY_SPEECH
+    assert "%" not in (humidity or "")
 
     caregiver_spoken, caregiver_error = speech_from_validated_response(
         {
@@ -1212,3 +1266,56 @@ async def test_final_contract_payload_facts_and_http_errors(
         db_session, utterance="heart rate", agent_id=SOLID, session_id="s-unavail-body", device_mac=MAC
     )
     assert unavailable["portalInformation"]["reason"] == "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_every_supported_metric_has_mock_coverage():
+    from careconnect_api.portal_information_metrics import (
+        ALL_METRICS,
+        BRIEF_METRICS,
+        HOMEY_METRICS,
+        JSTYLE_METRICS,
+    )
+    from careconnect_api.portal_information_mock import mock_portal_information
+    from careconnect_api.portal_information_request import validate_portal_response
+    from careconnect_api.portal_information_speech import speech_from_validated_response
+
+    covered: set[str] = set()
+    families = (
+        (JSTYLE_METRICS, "j_style"),
+        (BRIEF_METRICS, "bio_ev"),
+        (HOMEY_METRICS, "homey"),
+    )
+    for family, sensor in families:
+        for metric in family:
+            request = {
+                "requestId": f"pir-{metric}"[:64],
+                "correlationId": f"corr-{metric}"[:64],
+                "accountId": ACCOUNT_A,
+                "clientId": CLIENT_A,
+                "informationType": "latest_sensor_measurement",
+                "sensorType": sensor,
+                "metric": metric,
+            }
+            status, body, error = await mock_portal_information(request)
+            assert error is None, metric
+            assert status == 200, metric
+            validated, reason = validate_portal_response(
+                body,
+                {
+                    "requestId": request["requestId"],
+                    "correlationId": request["correlationId"],
+                    "accountId": ACCOUNT_A,
+                    "clientId": CLIENT_A,
+                    "informationType": "latest_sensor_measurement",
+                    "metric": metric,
+                    "sensorType": sensor,
+                },
+            )
+            assert reason is None, (metric, reason)
+            spoken, speech_error = speech_from_validated_response(validated or {}, metric=metric)
+            assert speech_error is None, (metric, speech_error)
+            assert spoken, metric
+            assert "diagnos" not in spoken.casefold()
+            covered.add(metric)
+    assert covered == set(ALL_METRICS)

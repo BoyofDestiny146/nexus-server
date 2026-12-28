@@ -6,7 +6,7 @@
   "triggers": [
     {
       "name": "Heart rate",
-      "phrases": ["What is my heart rate?", "latest heart rate"],
+      "phrases": ["What is my heart rate?"],
       "matchingMethod": "keyword",
       "enabled": true,
       "actions": [
@@ -21,7 +21,7 @@
     },
     {
       "name": "Blood pressure",
-      "phrases": ["What is my blood pressure?", "latest blood pressure"],
+      "phrases": ["What was my last blood pressure?"],
       "matchingMethod": "keyword",
       "enabled": true,
       "actions": [
@@ -36,7 +36,7 @@
     },
     {
       "name": "Blood oxygen",
-      "phrases": ["What is my blood oxygen?", "latest SpO2"],
+      "phrases": ["What is my blood oxygen?"],
       "matchingMethod": "keyword",
       "enabled": true,
       "actions": [
@@ -51,7 +51,7 @@
     },
     {
       "name": "Skin temperature",
-      "phrases": ["What is my skin temperature?", "latest skin temperature"],
+      "phrases": ["What was my skin temperature?"],
       "matchingMethod": "keyword",
       "enabled": true,
       "actions": [
@@ -65,8 +65,8 @@
       ]
     },
     {
-      "name": "HRV",
-      "phrases": ["What is my HRV?", "latest HRV"],
+      "name": "Heart rate variability",
+      "phrases": ["What is my heart rate variability?"],
       "matchingMethod": "keyword",
       "enabled": true,
       "actions": [
@@ -81,7 +81,7 @@
     },
     {
       "name": "Steps",
-      "phrases": ["How many steps have I taken?", "latest steps"],
+      "phrases": ["How many steps have I taken?"],
       "matchingMethod": "keyword",
       "enabled": true,
       "actions": [
@@ -95,8 +95,23 @@
       ]
     },
     {
+      "name": "Sleep",
+      "phrases": ["How much sleep was recorded?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "j_style",
+          "metric": "sleep"
+        }
+      ]
+    },
+    {
       "name": "Assigned caregivers",
-      "phrases": ["Who is my caregiver?", "assigned caregivers"],
+      "phrases": ["Who are my assigned caregivers?"],
       "matchingMethod": "keyword",
       "enabled": true,
       "actions": [
@@ -108,8 +123,8 @@
       ]
     },
     {
-      "name": "Bio-EV brief temperature",
-      "phrases": ["What is my brief temperature?", "Bio-EV temperature"],
+      "name": "Briefs sensor humidity",
+      "phrases": ["What is the briefs sensor humidity?"],
       "matchingMethod": "keyword",
       "enabled": true,
       "actions": [
@@ -118,13 +133,13 @@
           "order": 20,
           "informationType": "latest_sensor_measurement",
           "sensorType": "bio_ev",
-          "metric": "briefTemperature"
+          "metric": "briefHumidity"
         }
       ]
     },
     {
-      "name": "Homey measurement",
-      "phrases": ["What is my Homey measurement?", "latest Homey reading"],
+      "name": "Room temperature",
+      "phrases": ["What is the room temperature?"],
       "matchingMethod": "keyword",
       "enabled": true,
       "actions": [
@@ -134,6 +149,36 @@
           "informationType": "latest_sensor_measurement",
           "sensorType": "homey",
           "metric": "measure_temperature"
+        }
+      ]
+    },
+    {
+      "name": "Movement",
+      "phrases": ["Was movement recorded?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "motionDetector",
+          "metric": "alarm_motion"
+        }
+      ]
+    },
+    {
+      "name": "Sensor battery",
+      "phrases": ["What is the sensor battery level?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "homey",
+          "metric": "measure_battery"
         }
       ]
     }
