@@ -109,6 +109,37 @@ async def test_speak_offline_is_zero(monkeypatch):
     assert body["spoken"] == 0
 
 
+def test_speak_stays_on_originating_session_and_agent():
+    betty = FakeHandler("e0:72:a1:db:36:40")
+    betty.session_id = "sess-betty"
+    betty.cc_agent_id = "agent-betty"
+    other = FakeHandler("44:1b:f6:81:a6:84")
+    other.session_id = "sess-other"
+    other.cc_agent_id = "agent-other"
+    server = FakeServer([betty, other])
+    spoken = speak_on_matching_handlers(
+        server,
+        mac="e0:72:a1:db:36:40",
+        device_id=None,
+        text="Your next appointment is tomorrow at 10:30 AM.",
+        session_id="sess-betty",
+        agent_id="agent-betty",
+    )
+    assert spoken == 1
+    assert betty.spoken == ["Your next appointment is tomorrow at 10:30 AM."]
+    assert other.spoken == []
+    missed = speak_on_matching_handlers(
+        server,
+        mac="e0:72:a1:db:36:40",
+        device_id=None,
+        text="should not replay",
+        session_id="sess-later",
+        agent_id="agent-betty",
+    )
+    assert missed == 0
+    assert other.spoken == []
+
+
 def test_speak_uses_cc_speak_now_not_reminder_wrapper():
     src = inspect.getsource(speak_on_matching_handlers)
     assert "_cc_speak_now" in src

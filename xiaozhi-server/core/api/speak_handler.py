@@ -39,8 +39,14 @@ def speak_on_matching_handlers(
     mac: str | None,
     device_id: str | None,
     text: str,
+    session_id: str | None = None,
+    agent_id: str | None = None,
 ) -> int:
-    """Call ``_cc_speak_now`` on matching live connections. Never raises."""
+    """Call ``_cc_speak_now`` on matching live connections. Never raises.
+
+    When ``session_id`` or ``agent_id`` is supplied, speech stays on that
+    originating conversation. Unrelated Agents are never spoken to.
+    """
     if ws_server is None or not text:
         return 0
     conns: Iterable[Any] = getattr(ws_server, "active_connections", None) or ()
@@ -48,6 +54,12 @@ def speak_on_matching_handlers(
     for handler in list(conns):
         if not handler_matches(handler, mac, device_id):
             continue
+        if session_id and str(getattr(handler, "session_id", "") or "") != str(session_id):
+            continue
+        if agent_id:
+            handler_agent = str(getattr(handler, "cc_agent_id", "") or "")
+            if handler_agent and handler_agent != str(agent_id):
+                continue
         speak = getattr(handler, "_cc_speak_now", None)
         if not callable(speak):
             continue

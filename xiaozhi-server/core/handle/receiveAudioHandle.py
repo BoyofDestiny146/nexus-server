@@ -139,6 +139,8 @@ async def startToChat(conn, text):
             agent_id or "",
             chat_text,
             getattr(conn, "device_id", None),
+            session_id=getattr(conn, "session_id", None),
+            session_connected=True,
         )
     except Exception as exc:
         conn.logger.bind(tag=TAG).debug(f"command trigger lookup failed: {exc}")
@@ -160,8 +162,15 @@ async def startToChat(conn, text):
         )
         await send_stt_message(conn, chat_text)
         speak = getattr(conn, "_cc_speak_now", None)
-        spoken = trigger.get("spokenResponse") or "Okay."
-        if callable(speak):
+        spoken = trigger.get("spokenResponse")
+        if spoken is None:
+            spoken = "Okay."
+        # Duplicate Portal answers and disconnected sessions stay silent.
+        if trigger.get("duplicateSpeech") or trigger.get("speak") is False:
+            spoken = spoken or ""
+        elif not spoken:
+            spoken = "Okay."
+        if spoken and callable(speak):
             try:
                 speak(spoken)
             except Exception:

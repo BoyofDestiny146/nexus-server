@@ -1142,3 +1142,41 @@ class CcBridgingcareEvent(Base):
     created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
 
 
+class CcPortalInformationRequest(Base):
+    """Server-side association for one Portal information request.
+
+    Organization, resident, agent, and session ids are stored here. Speech
+    routing uses this row. Model or speech-supplied ids are ignored.
+    """
+
+    __tablename__ = "cc_portal_information_request"
+    __table_args__ = (
+        UniqueConstraint("request_id", name="uq_cc_portal_info_request_id"),
+        UniqueConstraint("correlation_id", name="uq_cc_portal_info_correlation"),
+        Index("idx_cc_portal_info_agent", "agent_id"),
+        Index("idx_cc_portal_info_session", "conversation_session_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    request_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    organization_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    authorized_resident_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    agent_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    agent_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    conversation_session_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    information_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    account_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    client_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    companion_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    spoken_text: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    speech_delivered: Mapped[int] = mapped_column(SmallInteger, default=0)
+    response_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+
+

@@ -24,6 +24,7 @@ interface TriggerAction {
   minSeverity?: string;
   knowledgeBaseIds?: number[];
   question?: string;
+  informationType?: string;
   messageText?: string;
   mediaId?: string;
 }
@@ -83,6 +84,8 @@ const EMPTY = {
   portalLookup: false,
   knowledgeBaseIds: "",
   portalQuestion: "",
+  portalRequest: false,
+  informationType: "next_appointment",
   showAdvanced: false,
   priority: 0,
   cooldownSeconds: 0,
@@ -158,6 +161,7 @@ function LibraryView() {
   function openEdit(item: TriggerItem) {
     const notify = (item.actions || []).find((action) => action.type === "caregiver_notification");
     const portal = (item.actions || []).find((action) => action.type === "portal_information");
+    const portalRequest = (item.actions || []).find((action) => action.type === "portal_information_request");
     const assessment = (item.actions || []).find((action) => action.type === "care_wellness_assessment");
     setEditing(item);
     setForm({
@@ -179,6 +183,8 @@ function LibraryView() {
       portalLookup: Boolean(portal),
       knowledgeBaseIds: (portal?.knowledgeBaseIds || []).join(", "),
       portalQuestion: portal?.question || "",
+      portalRequest: Boolean(portalRequest),
+      informationType: portalRequest?.informationType || "next_appointment",
       showAdvanced: false,
       priority: item.priority,
       cooldownSeconds: item.cooldownSeconds,
@@ -202,6 +208,14 @@ function LibraryView() {
         condition: "always",
         knowledgeBaseIds: form.knowledgeBaseIds.split(",").map((part) => Number(part.trim())).filter((value) => value > 0),
         question: form.portalQuestion.trim(),
+      });
+    }
+    if (form.portalRequest) {
+      actions.push({
+        type: "portal_information_request",
+        order: 35,
+        condition: "always",
+        informationType: form.informationType,
       });
     }
     if (form.notifyCaregiver) {
@@ -361,6 +375,22 @@ function LibraryView() {
                 <>
                   <input className="input" placeholder="Knowledge base ids already assigned to the client" value={form.knowledgeBaseIds} onChange={(e) => setForm({ ...form, knowledgeBaseIds: e.target.value })} aria-label="Knowledge base ids" />
                   <input className="input" placeholder="Optional retrieval question" value={form.portalQuestion} onChange={(e) => setForm({ ...form, portalQuestion: e.target.value })} />
+                </>
+              )}
+              <label className="flex items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={form.portalRequest} onChange={(e) => setForm({ ...form, portalRequest: e.target.checked, runAssessment: e.target.checked ? form.runAssessment : form.runAssessment })} />
+                Request Portal information
+              </label>
+              {form.portalRequest && (
+                <>
+                  <select className="input" value={form.informationType} onChange={(e) => setForm({ ...form, informationType: e.target.value })} aria-label="Portal information type">
+                    <option value="next_appointment">Next appointment</option>
+                    <option value="daily_schedule">Daily schedule</option>
+                    <option value="latest_sensor_measurement">Latest recorded sensor measurement</option>
+                    <option value="caregiver_assignment">Caregiver assignment</option>
+                    <option value="reminders">Reminders</option>
+                  </select>
+                  <p className="text-[12px] text-slate-muted">Categories are provisional pending BridgingCare Henry. This is a request and response, not an escalation or caregiver notification.</p>
                 </>
               )}
               <label className="flex items-center gap-2 text-[13px]">

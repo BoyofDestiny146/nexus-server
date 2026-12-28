@@ -593,19 +593,28 @@ def post_command_trigger(
     agent_id: str,
     utterance: str,
     device_mac: str | None,
+    session_id: str | None = None,
+    message_id: int | None = None,
+    session_connected: bool = True,
 ) -> dict | None:
     """Evaluate deterministic command triggers. No secrets."""
     token = _token()
     if not token or not agent_id or not utterance:
         return None
+    payload = {
+        "agentId": agent_id,
+        "utterance": (utterance or "")[:1024],
+        "deviceMac": device_mac,
+        "sessionConnected": bool(session_connected),
+    }
+    if session_id:
+        payload["sessionId"] = str(session_id)[:80]
+    if message_id is not None:
+        payload["messageId"] = int(message_id)
     try:
         resp = httpx.post(
             COMMAND_TRIGGER_URL,
-            json={
-                "agentId": agent_id,
-                "utterance": (utterance or "")[:1024],
-                "deviceMac": device_mac,
-            },
+            json=payload,
             headers={"X-Internal-Token": token},
             timeout=12.0,
         )

@@ -867,6 +867,7 @@ async def effective_triggers_for_agent(db: AsyncSession, agent_id: str) -> list[
         item = _public_agent_trigger(row)
         item["source"] = row.source
         item["agentId"] = agent_id
+        item["libraryType"] = LIBRARY_CARE if item.get("integration") == LIBRARY_CARE else LIBRARY_DEVICE
         effective.append(item)
 
     assignments = (
@@ -900,6 +901,7 @@ async def effective_triggers_for_agent(db: AsyncSession, agent_id: str) -> list[
                     "sourceItemId": item["id"],
                     "pendingReview": pending,
                     "enabled": bool(merged.get("enabled")) and not pending,
+                    "libraryType": library.library_type or LIBRARY_DEVICE,
                 }
             )
             effective.append(merged)

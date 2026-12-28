@@ -34,6 +34,9 @@ test("Care and Wellness editor uses structured fields instead of required JSON",
   assert.match(client, /Run Care & Wellness assessment/);
   assert.match(client, /Configure caregiver notification/);
   assert.match(client, /Look up portal information/);
+  assert.match(client, /Request Portal information/);
+  assert.match(client, /portal_information_request/);
+  assert.match(client, /next_appointment/);
   assert.match(client, /Notification message/);
   assert.match(client, /careActions/);
 });

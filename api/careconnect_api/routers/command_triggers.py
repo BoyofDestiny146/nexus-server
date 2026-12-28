@@ -118,6 +118,8 @@ class TestIn(BaseModel):
     deviceMac: str | None = Field(default=None, max_length=32)
     dryRun: bool = True
     messageId: int | None = None
+    sessionId: str | None = Field(default=None, max_length=80)
+    sessionConnected: bool = True
 
 
 class ApproveIn(BaseModel):
@@ -134,6 +136,8 @@ class VoiceIn(BaseModel):
     agentId: str = Field(min_length=1, max_length=32)
     deviceMac: str | None = Field(default=None, max_length=32)
     messageId: int | None = None
+    sessionId: str | None = Field(default=None, max_length=80)
+    sessionConnected: bool = True
 
 
 class EnabledIn(BaseModel):
@@ -168,7 +172,16 @@ async def library_meta(
             "care_wellness_assessment",
             "caregiver_notification",
             "portal_information",
+            "portal_information_request",
         ],
+        "portalInformationTypes": [
+            "next_appointment",
+            "daily_schedule",
+            "latest_sensor_measurement",
+            "caregiver_assignment",
+            "reminders",
+        ],
+        "portalInformationTypesProvisional": True,
         "futureActionTypes": ["external_integration"],
     }
 
@@ -437,15 +450,19 @@ async def test_agent_triggers(
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     await assert_can_access_agent(db, user, agent_id)
-    return await evaluate_utterance(
+    from ..conversation_triggers import evaluate_conversation_turn
+
+    return await evaluate_conversation_turn(
         db,
         utterance=payload.utterance,
         agent_id=agent_id,
+        session_id=payload.sessionId,
         device_mac=payload.deviceMac,
         source="admin_test",
         dry_run=payload.dryRun,
         execute=True,
         message_id=payload.messageId,
+        session_connected=payload.sessionConnected,
     )
 
 
@@ -508,13 +525,55 @@ async def internal_evaluate_trigger(
     payload: VoiceIn,
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    return await evaluate_utterance(
+    from ..conversation_triggers import evaluate_conversation_turn
+
+    return await evaluate_conversation_turn(
         db,
         utterance=payload.utterance,
         agent_id=payload.agentId,
+        session_id=payload.sessionId,
         device_mac=payload.deviceMac,
         source="voice",
         dry_run=False,
         execute=True,
         message_id=payload.messageId,
+        session_connected=payload.sessionConnected,
+    )
+
+
+class ConversationTurnIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    utterance: str = Field(min_length=1, max_length=1024)
+    agentId: str = Field(min_length=1, max_length=32)
+    sessionId: str | None = Field(default=None, max_length=80)
+    deviceMac: str | None = Field(default=None, max_length=32)
+    messageId: int | None = None
+    sessionConnected: bool = True
+    agentType: str | None = Field(default=None, max_length=16)
+
+
+@router.post(
+    "/internal/conversation/turn",
+    response_model=None,
+    dependencies=[Depends(require_internal_token)],
+)
+async def internal_conversation_turn(
+    payload: ConversationTurnIn,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    from ..conversation_triggers import evaluate_conversation_turn
+
+    return await evaluate_conversation_turn(
+        db,
+        utterance=payload.utterance,
+        agent_id=payload.agentId,
+        session_id=payload.sessionId,
+        device_mac=payload.deviceMac,
+        source="conversation",
+        dry_run=False,
+        execute=True,
+        message_id=payload.messageId,
+        agent_type=payload.agentType,
+        session_connected=payload.sessionConnected,
     )

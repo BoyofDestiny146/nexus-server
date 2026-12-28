@@ -135,6 +135,49 @@ async def sam_conversation(
     virtual_agent_id = settings.sam_client_id.strip()
     if claim is not None and claim.session_id:
         await require_owned_session(db, claim, virtual_agent_id)
+    question = payload.get("question") if isinstance(payload.get("question"), str) else ""
+    if virtual_agent_id and question.strip():
+        from ..conversation_triggers import evaluate_conversation_turn
+
+        trigger = await evaluate_conversation_turn(
+            db,
+            utterance=question.strip()[:1024],
+            agent_id=virtual_agent_id,
+            session_id=claim.session_id if claim is not None else None,
+            device_mac=None,
+            source="virtual_conversation",
+            dry_run=False,
+            execute=True,
+            session_connected=True,
+        )
+        if trigger.get("handled"):
+            spoken = str(trigger.get("spokenResponse") or "").strip() or "Okay."
+            result = {
+                "agentId": virtual_agent_id,
+                "model": "trigger",
+                "message": spoken,
+                "followUpQuestion": "",
+                "documents": [],
+            }
+            if claim is None:
+                return result
+            try:
+                stored = await record_completed_turn(
+                    db,
+                    claim,
+                    virtual_agent_id,
+                    question,
+                    spoken,
+                    "",
+                )
+                result["sessionId"] = stored.session_id
+                result["turnId"] = stored.turn_id
+            except APIException:
+                raise
+            except Exception:
+                await db.rollback()
+                log.exception("sam session persist failed")
+            return result
     result = await handle_sam_conversation(payload, search=search, assignments=assignments)
     if claim is None:
         return result
