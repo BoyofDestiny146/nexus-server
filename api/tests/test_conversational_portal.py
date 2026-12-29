@@ -433,3 +433,225 @@ def test_conversational_metric_hint_does_not_override_question():
     valid, reason = validate_portal_response(body, context)
     assert reason is None
     assert valid is not None
+
+
+FOURTEEN_DAY_QUESTION = "How has my blood oxygen changed over the last 14 days?"
+COMPARISON_QUESTION = "How does my blood oxygen compare with last week?"
+AI_TIMEOUT_SPEECH = "Your recorded blood oxygen over the last week stayed near 97 percent."
+
+
+@pytest.mark.asyncio
+async def test_conversational_fourteen_day_question(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    captured: dict[str, object] = {}
+
+    async def _capture(payload):
+        captured.update(payload)
+        from careconnect_api.portal_information_mock import mock_portal_information
+
+        return await mock_portal_information(payload)
+
+    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _capture)
+    await _assign_library(
+        client,
+        admin_token,
+        SOLID,
+        name="Fourteen day oxygen",
+        phrase=FOURTEEN_DAY_QUESTION,
+        request_mode="conversational",
+    )
+    hit = await evaluate_conversation_turn(
+        db_session,
+        utterance=FOURTEEN_DAY_QUESTION,
+        agent_id=SOLID,
+        session_id="sess-14d",
+        device_mac=MAC,
+    )
+    assert captured["question"] == FOURTEEN_DAY_QUESTION
+    assert "period" not in captured
+    assert "14 days" in (hit["spokenResponse"] or "")
+
+
+@pytest.mark.asyncio
+async def test_conversational_historical_comparison(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    captured: dict[str, object] = {}
+
+    async def _capture(payload):
+        captured.update(payload)
+        from careconnect_api.portal_information_mock import mock_portal_information
+
+        return await mock_portal_information(payload)
+
+    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _capture)
+    await _assign_library(
+        client,
+        admin_token,
+        SOLID,
+        name="Compare oxygen",
+        phrase=COMPARISON_QUESTION,
+        request_mode="conversational",
+    )
+    hit = await evaluate_conversation_turn(
+        db_session,
+        utterance=COMPARISON_QUESTION,
+        agent_id=SOLID,
+        session_id="sess-compare",
+        device_mac=MAC,
+    )
+    assert captured["question"] == COMPARISON_QUESTION
+    assert "previous week" in (hit["spokenResponse"] or "")
+
+
+@pytest.mark.asyncio
+async def test_conversational_question_length_limit(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    captured: list[dict[str, object]] = []
+
+    async def _capture(payload):
+        captured.append(dict(payload))
+        from careconnect_api.portal_information_mock import mock_portal_information
+
+        return await mock_portal_information(payload)
+
+    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _capture)
+    await _assign_library(
+        client,
+        admin_token,
+        SOLID,
+        name="Oxygen length",
+        phrase=OXYGEN_QUESTION,
+        request_mode="conversational",
+    )
+    allowed = OXYGEN_QUESTION + (" " + "please") * 80
+    allowed = allowed[:500]
+    assert len(allowed) == 500
+    hit = await evaluate_conversation_turn(
+        db_session,
+        utterance=allowed,
+        agent_id=SOLID,
+        session_id="sess-len-500",
+        device_mac=MAC,
+    )
+    assert captured[-1]["question"] == allowed
+    assert hit["spokenResponse"] == CONVERSATIONAL_OXYGEN_SPEECH
+
+    _LAST_FIRE.clear()
+    too_long = allowed + "x"
+    rejected = await evaluate_conversation_turn(
+        db_session,
+        utterance=too_long,
+        agent_id=SOLID,
+        session_id="sess-len-501",
+        device_mac=MAC,
+    )
+    assert rejected["portalInformation"]["reason"] == "invalid_request"
+    assert rejected["spokenResponse"] == "The portal information is unavailable right now."
+    assert len(captured) == 1
+
+
+@pytest.mark.asyncio
+async def test_conversational_ai_timeout_fallback_is_spoken_once(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    calls = {"count": 0}
+
+    async def _fallback(payload):
+        calls["count"] += 1
+        from careconnect_api.portal_information_mock import build_success_response
+
+        body = build_success_response(
+            payload,
+            {
+                "requestMode": "conversational",
+                "answerKind": "calculated",
+                "interpretedIntent": "history",
+                "aiInvoked": True,
+                "aiUsed": False,
+                "aiStatus": "timed_out",
+                "measurements": [{"metric": "spo2", "value": 97, "registeredDeviceId": "SYNTH-JSTYLE-1"}],
+            },
+        )
+        body["spoken"] = AI_TIMEOUT_SPEECH
+        return 200, body, None
+
+    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _fallback)
+    await _assign_library(
+        client,
+        admin_token,
+        SOLID,
+        name="AI timeout oxygen",
+        phrase=WEEK_QUESTION,
+        request_mode="conversational",
+    )
+    hit = await evaluate_conversation_turn(
+        db_session,
+        utterance=WEEK_QUESTION,
+        agent_id=SOLID,
+        session_id="sess-ai-timeout",
+        device_mac=MAC,
+    )
+    assert calls["count"] == 1
+    assert hit["spokenResponse"] == AI_TIMEOUT_SPEECH
+    row = (await db_session.execute(select(CcPortalInformationRequest))).scalars().first()
+    stored = json.loads(row.response_json or "{}")
+    assert stored.get("facts", {}).get("aiStatus") == "timed_out"
+    assert stored.get("facts", {}).get("aiUsed") is False
+
+
+@pytest.mark.asyncio
+async def test_conversational_multiple_phrases_send_one_request(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    calls = {"count": 0}
+
+    async def _capture(payload):
+        calls["count"] += 1
+        from careconnect_api.portal_information_mock import mock_portal_information
+
+        return await mock_portal_information(payload)
+
+    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _capture)
+    created = await client.post(
+        "/api/trigger-libraries",
+        json={"name": "Oxygen phrases", "libraryType": "care_wellness"},
+        headers=_auth(admin_token),
+    )
+    library_id = created.json()["data"]["id"]
+    added = await client.post(
+        f"/api/trigger-libraries/{library_id}/triggers",
+        json={
+            "name": "Latest oxygen phrases",
+            "phrases": [OXYGEN_QUESTION, "What is my current blood oxygen?"],
+            "matchingMethod": "keyword",
+            "actions": [
+                {
+                    "type": "portal_information_request",
+                    "order": 20,
+                    "requestMode": "conversational",
+                    "informationType": "latest_sensor_measurement",
+                }
+            ],
+        },
+        headers=_auth(admin_token),
+    )
+    assert added.json()["code"] == 0, added.json()
+    assigned = await client.post(
+        f"/api/trigger-libraries/{library_id}/assign",
+        json={"agentId": SOLID},
+        headers=_auth(admin_token),
+    )
+    assert assigned.json()["code"] == 0, assigned.json()
+    first = await evaluate_conversation_turn(
+        db_session,
+        utterance="What is my current blood oxygen?",
+        agent_id=SOLID,
+        session_id="sess-phrase-2",
+        device_mac=MAC,
+    )
+    assert first["spokenResponse"] == CONVERSATIONAL_OXYGEN_SPEECH
+    assert calls["count"] == 1
+

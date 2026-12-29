@@ -570,6 +570,17 @@ def _mock_conversational(request: dict[str, Any]) -> tuple[int | None, Any, str 
             "Your latest recorded heart rate is 72 beats per minute and blood oxygen is 97 percent."
         )
         return 200, body, None
+    if ("14" in lowered or "fourteen" in lowered) and spo2:
+        facts = _conversational_facts(spo2, intent="history", period="14d")
+        body = build_success_response(request, facts)
+        body["spoken"] = "Your recorded blood oxygen over the last 14 days stayed near 97 percent."
+        return 200, body, None
+    if "compare" in lowered and spo2:
+        facts = _conversational_facts(spo2, intent="comparison", period="7d")
+        facts["comparisons"] = [{"metric": "spo2", "current": 97, "previous": 96}]
+        body = build_success_response(request, facts)
+        body["spoken"] = "Your recorded blood oxygen is similar to the previous week, near 97 percent."
+        return 200, body, None
     if ("week" in lowered or "changed" in lowered) and spo2:
         facts = _conversational_facts(spo2, intent="history", period="7d")
         body = build_success_response(request, facts)
