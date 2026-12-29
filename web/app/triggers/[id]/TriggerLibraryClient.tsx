@@ -25,6 +25,7 @@ interface TriggerAction {
   knowledgeBaseIds?: number[];
   question?: string;
   informationType?: string;
+  requestMode?: string;
   metric?: string;
   sensorType?: string;
   registeredDeviceId?: string;
@@ -188,6 +189,7 @@ const EMPTY = {
   knowledgeBaseIds: "",
   portalQuestion: "",
   portalRequest: false,
+  requestMode: "structured",
   informationType: "latest_sensor_measurement",
   sensorType: "j_style",
   metric: "heartRate",
@@ -290,6 +292,7 @@ function LibraryView() {
       knowledgeBaseIds: (portal?.knowledgeBaseIds || []).join(", "),
       portalQuestion: portal?.question || "",
       portalRequest: Boolean(portalRequest),
+      requestMode: portalRequest?.requestMode === "conversational" ? "conversational" : "structured",
       informationType: portalRequest?.informationType || "latest_sensor_measurement",
       sensorType: portalRequest?.sensorType || "j_style",
       metric: portalRequest?.metric || "heartRate",
@@ -326,6 +329,9 @@ function LibraryView() {
         condition: "always",
         informationType: form.informationType,
       };
+      if (form.requestMode === "conversational") {
+        portalAction.requestMode = "conversational";
+      }
       if (form.informationType === "latest_sensor_measurement") {
         portalAction.sensorType = form.sensorType;
         portalAction.metric = form.metric;
@@ -507,6 +513,10 @@ function LibraryView() {
               </label>
               {form.portalRequest && (
                 <>
+                  <select className="input" value={form.requestMode} onChange={(e) => setForm({ ...form, requestMode: e.target.value })} aria-label="Portal request mode">
+                    <option value="structured">Structured</option>
+                    <option value="conversational">Conversational</option>
+                  </select>
                   <select className="input" value={form.informationType} onChange={(e) => setForm({ ...form, informationType: e.target.value })} aria-label="Portal information type">
                     <option value="latest_sensor_measurement">Latest recorded sensor measurement</option>
                     <option value="caregiver_assignment">Caregiver assignment</option>
@@ -530,7 +540,7 @@ function LibraryView() {
                       <input className="input" placeholder="Optional authorized registered device id" value={form.registeredDeviceId} onChange={(e) => setForm({ ...form, registeredDeviceId: e.target.value })} aria-label="Authorized registered device id" />
                     </>
                   )}
-                  <p className="text-[12px] text-slate-muted">Appointments, daily schedules, and reminders stay on Google Calendar and Calendar Display. Sensor type and metric values are the BridgingCare contract names. Do not store another resident&apos;s device id in a reusable master library. This is a request and response, not an escalation or caregiver notification.</p>
+                  <p className="text-[12px] text-slate-muted">Appointments, daily schedules, and reminders stay on Google Calendar and Calendar Display. Sensor type and metric values are the BridgingCare contract names. Structured mode keeps the existing latest-measurement and caregiver request. Conversational mode sends the current recognized question. Existing triggers stay Structured unless this field is changed. Do not store another resident&apos;s device id in a reusable master library. This is a request and response, not an escalation or caregiver notification.</p>
                 </>
               )}
               <label className="flex items-center gap-2 text-[13px]">

@@ -367,6 +367,12 @@ async def run_trigger_actions(
                 sensor_type=action.get("sensorType"),
                 registered_device_id=action.get("registeredDeviceId") or action.get("deviceId"),
                 device_mac=mac,
+                request_mode=action.get("requestMode"),
+                question=utterance,
+                include_latest=action.get("includeLatest") if "includeLatest" in action else None,
+                period=action.get("period"),
+                period_from=action.get("periodFrom"),
+                period_to=action.get("periodTo"),
             )
             if result.get("message") and not (portal_report and portal_report.get("message")):
                 spoken = result["message"]

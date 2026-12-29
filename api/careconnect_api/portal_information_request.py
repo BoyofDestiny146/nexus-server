@@ -23,17 +23,23 @@ from .portal_execution_setting import portal_execution_runtime_enabled
 from .portal_information_http import post_portal_information
 from .portal_information_metrics import (
     COMPANION_ID_MAX,
+    CONVERSATIONAL_TTL_S,
+    PERIODS,
+    QUESTION_MAX,
     REQUEST_ID_MAX,
     REQUEST_TTL_S,
     normalize_companion_id,
     normalize_portal_selectors,
+    normalize_request_mode,
     sensor_type_matches_device,
 )
 from .portal_information_mock import mock_portal_information, parse_adapter_body
 from .portal_information_speech import (
     UNAVAILABLE_SPEECH,
+    conversational_speech_from_validated_response,
     speech_from_validated_response,
 )
+from .resident_speech import looks_like_provider_error, safe_resident_text
 
 log = logging.getLogger("portal_information_request")
 
@@ -56,7 +62,17 @@ OPTIONAL_BRIDGINGCARE_FIELDS = (
     "sensorType",
     "registeredDeviceId",
 )
-ALLOWED_REQUEST_FIELDS = set(BRIDGINGCARE_REQUEST_FIELDS) | set(OPTIONAL_BRIDGINGCARE_FIELDS)
+CONVERSATIONAL_BRIDGINGCARE_FIELDS = (
+    "requestMode",
+    "question",
+    "includeLatest",
+    "period",
+    "periodFrom",
+    "periodTo",
+)
+ALLOWED_REQUEST_FIELDS = (
+    set(BRIDGINGCARE_REQUEST_FIELDS) | set(OPTIONAL_BRIDGINGCARE_FIELDS) | set(CONVERSATIONAL_BRIDGINGCARE_FIELDS)
+)
 ISO_UTC_Z = re.compile(
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z$"
 )
@@ -113,8 +129,15 @@ async def build_request_context(
     request_id: str | None = None,
     correlation_id: str | None = None,
     device_mac: str | None = None,
+    request_mode: str | None = None,
+    question: str | None = None,
+    include_latest: bool | None = None,
+    period: str | None = None,
+    period_from: str | None = None,
+    period_to: str | None = None,
 ) -> dict[str, Any]:
     """Build context from server-side associations only."""
+    resolved_mode = normalize_request_mode(request_mode)
     selectors = normalize_portal_selectors(
         information_type=information_type,
         metric=metric,
@@ -130,7 +153,9 @@ async def build_request_context(
     if not resident_id:
         raise ValueError("authorized resident is missing")
     mapped, mapping_reason = await resolve_portal_mapping(db, agent_id, device_mac=device_mac)
-    expires = _now() + timedelta(seconds=REQUEST_TTL_S)
+    ttl_s = CONVERSATIONAL_TTL_S if resolved_mode == "conversational" else REQUEST_TTL_S
+    expires = _now() + timedelta(seconds=ttl_s)
+    recognized_question = str(question or "").strip()
     kept_request = str(request_id or "").strip()
     kept_correlation = str(correlation_id or "").strip()
     request_id = kept_request[:REQUEST_ID_MAX] if kept_request else f"pir-{uuid.uuid4().hex}"[:REQUEST_ID_MAX]
@@ -162,6 +187,12 @@ async def build_request_context(
         "mappingReason": mapping_reason,
         "mappingSource": mapped.source if mapped is not None else None,
         "deviceMac": device_mac,
+        "requestMode": resolved_mode,
+        "question": recognized_question if resolved_mode == "conversational" else None,
+        "includeLatest": include_latest if resolved_mode == "conversational" else None,
+        "period": str(period).strip() if resolved_mode == "conversational" and period else None,
+        "periodFrom": str(period_from).strip() if resolved_mode == "conversational" and period_from else None,
+        "periodTo": str(period_to).strip() if resolved_mode == "conversational" and period_to else None,
     }
     return context
 
@@ -185,6 +216,32 @@ def bridgingcare_request_payload(context: dict[str, Any]) -> dict[str, Any]:
         payload["sensorType"] = context["sensorType"]
     if context.get("registeredDeviceId"):
         payload["registeredDeviceId"] = context["registeredDeviceId"]
+    if str(context.get("requestMode") or "") == "conversational":
+        question = str(context.get("question") or "").strip()
+        if not question:
+            raise ValueError("conversational question is required")
+        if len(question) > QUESTION_MAX:
+            raise ValueError("conversational question exceeds 500 characters")
+        payload["requestMode"] = "conversational"
+        payload["question"] = question
+        if context.get("includeLatest") is not None:
+            payload["includeLatest"] = bool(context.get("includeLatest"))
+        period = str(context.get("period") or "").strip()
+        if period:
+            if period not in PERIODS:
+                raise ValueError("period is not a supported conversational window")
+            payload["period"] = period
+        period_from = str(context.get("periodFrom") or "").strip()
+        period_to = str(context.get("periodTo") or "").strip()
+        if period_from or period_to:
+            if not period_from or not period_to:
+                raise ValueError("periodFrom and periodTo must be sent together")
+            payload["periodFrom"] = period_from
+            payload["periodTo"] = period_to
+        generated = _parse_z(str(payload["generatedAt"]))
+        expires_at = _parse_z(str(payload["expiresAt"]))
+        if generated is None or expires_at is None or (expires_at - generated).total_seconds() > CONVERSATIONAL_TTL_S:
+            raise ValueError("conversational expiry must be at most 25 seconds")
     extra = set(payload) - ALLOWED_REQUEST_FIELDS
     if extra:
         raise ValueError("unknown portal information request field")
@@ -273,8 +330,9 @@ def validate_portal_response(
         return None, "api_failure"
     if body.get("error") is not None:
         return None, "invalid_facts"
+    conversational = str(context.get("requestMode") or "") == "conversational"
     expected_metric = context.get("metric")
-    if expected_metric:
+    if expected_metric and not conversational:
         got_metric = facts.get("metric")
         measurements = facts.get("measurements")
         if got_metric in (None, "") and isinstance(measurements, list) and len(measurements) == 1:
@@ -286,15 +344,30 @@ def validate_portal_response(
         ):
             return None, "metric_mismatch"
     expected_sensor = context.get("sensorType")
-    if expected_sensor and facts.get("deviceType"):
+    if expected_sensor and facts.get("deviceType") and not conversational:
         if not sensor_type_matches_device(str(expected_sensor), str(facts.get("deviceType"))):
             return None, "sensor_mismatch"
     expected_device = context.get("registeredDeviceId")
-    if expected_device and facts.get("registeredDeviceId"):
-        if str(facts.get("registeredDeviceId")) != str(expected_device):
+    if expected_device:
+        got_device = facts.get("registeredDeviceId")
+        measurements = facts.get("measurements")
+        if got_device in (None, "") and isinstance(measurements, list) and measurements:
+            devices = {
+                str(item.get("registeredDeviceId") or "")
+                for item in measurements
+                if isinstance(item, dict) and item.get("registeredDeviceId")
+            }
+            if devices and devices != {str(expected_device)}:
+                return None, "device_mismatch"
+        elif got_device and str(got_device) != str(expected_device):
             return None, "device_mismatch"
     if facts.get("source") not in (None, "", "recorded") and not isinstance(facts.get("measurements"), list):
         return None, "invalid_facts"
+    spoken = str(body.get("spoken") or "")
+    if conversational and len(spoken) > 800:
+        return None, "spoken_too_long"
+    if not conversational and len(spoken) > 500:
+        return None, "spoken_too_long"
     return body, None
 
 
@@ -360,6 +433,12 @@ async def execute_portal_information_request(
     request_id: str | None = None,
     correlation_id: str | None = None,
     device_mac: str | None = None,
+    request_mode: str | None = None,
+    question: str | None = None,
+    include_latest: bool | None = None,
+    period: str | None = None,
+    period_from: str | None = None,
+    period_to: str | None = None,
 ) -> dict[str, Any]:
     context = await build_request_context(
         db,
@@ -374,6 +453,12 @@ async def execute_portal_information_request(
         request_id=request_id,
         correlation_id=correlation_id,
         device_mac=device_mac,
+        request_mode=request_mode,
+        question=question,
+        include_latest=include_latest,
+        period=period,
+        period_from=period_from,
+        period_to=period_to,
     )
     global_enabled = await portal_execution_runtime_enabled(db)
     individual_enabled = await portal_execute_authorized(db, agent_id)
@@ -414,7 +499,19 @@ async def execute_portal_information_request(
             adapter=adapter,
         )
 
-    payload = bridgingcare_request_payload(context)
+    try:
+        payload = bridgingcare_request_payload(context)
+    except ValueError:
+        spoken = UNAVAILABLE_SPEECH
+        await _store_request(db, context, status="failed", spoken=spoken, response={"reason": "invalid_request"})
+        return _result(
+            status="failed",
+            reason="invalid_request",
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter=adapter,
+        )
     if adapter == "http":
         # Re-read immediately before POST. A disable blocks new live requests.
         # A POST already sent is allowed to finish.
@@ -513,7 +610,13 @@ async def execute_portal_information_request(
             adapter=adapter,
         )
 
-    spoken, speech_error = speech_from_validated_response(valid or {}, metric=context.get("metric"))
+    if str(context.get("requestMode") or "") == "conversational":
+        spoken, speech_error = conversational_speech_from_validated_response(valid or {})
+    else:
+        spoken, speech_error = speech_from_validated_response(valid or {}, metric=context.get("metric"))
+    if spoken and looks_like_provider_error(spoken):
+        spoken = safe_resident_text(spoken)
+        speech_error = None
     if speech_error or not spoken:
         spoken = UNAVAILABLE_SPEECH
         await _store_request(db, context, status="failed", spoken=spoken, response={"reason": speech_error or "empty_report"})
@@ -602,6 +705,7 @@ def _public_context(context: dict[str, Any]) -> dict[str, Any]:
         "registeredDeviceId": context.get("registeredDeviceId"),
         "timestamp": context.get("timestamp"),
         "expiration": context.get("expiration"),
+        "requestMode": context.get("requestMode") or "structured",
     }
 
 

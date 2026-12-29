@@ -24,7 +24,7 @@
     "informationType": { "type": "string" },
     "status": { "type": "string", "enum": ["ok", "unavailable", "unauthorized", "expired"] },
     "generatedAt": { "type": "string" },
-    "spoken": { "type": "string", "maxLength": 500 },
+    "spoken": { "type": "string", "maxLength": 800 },
     "facts": { "type": "object" },
     "error": {
       "type": ["object", "null"],

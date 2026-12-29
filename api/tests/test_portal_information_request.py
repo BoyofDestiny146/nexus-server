@@ -101,11 +101,11 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-HEART_SPEECH = "Your latest recorded heart rate is 72 beats per minute, recorded December 28 at 3:30 PM UTC."
-HEART_SPEECH_B = "Your latest recorded heart rate is 68 beats per minute, recorded December 28 at 4:00 PM UTC."
-OXYGEN_SPEECH = "Your latest recorded blood oxygen is 97 percent, recorded December 28 at 3:30 PM UTC."
-PRESSURE_SPEECH = "Your latest recorded blood pressure is 120 over 80 millimeters of mercury, recorded December 28 at 3:30 PM UTC."
-HUMIDITY_SPEECH = "Your latest recorded brief humidity is 61 percent, recorded December 28 at 3:10 PM UTC."
+HEART_SPEECH = "This measurement is outdated. Your latest recorded heart rate is 72 beats per minute, recorded December 28 at 3:30 PM UTC."
+HEART_SPEECH_B = "This measurement is outdated. Your latest recorded heart rate is 68 beats per minute, recorded December 28 at 4:00 PM UTC."
+OXYGEN_SPEECH = "This measurement is outdated. Your latest recorded blood oxygen is 97 percent, recorded December 28 at 3:30 PM UTC."
+PRESSURE_SPEECH = "This measurement is outdated. Your latest recorded blood pressure is 120 over 80 millimeters of mercury, recorded December 28 at 3:30 PM UTC."
+HUMIDITY_SPEECH = "This measurement is outdated. Your latest recorded brief humidity is 61 percent, recorded December 28 at 3:10 PM UTC."
 
 
 async def _assign_info_library(client: AsyncClient, token: str, agent_id: str, phrases: list[str] | None = None) -> int:

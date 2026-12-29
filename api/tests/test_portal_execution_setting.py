@@ -30,7 +30,7 @@ VIRTUAL = "62d1a3a6575f4bb8a0f3814f3e29a1ea"
 MAC = "80:45:6B:4D:5D:74"
 ACCOUNT_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 CLIENT_A = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-HEART_SPEECH = "Your latest recorded heart rate is 72 beats per minute, recorded December 28 at 3:30 PM UTC."
+HEART_SPEECH = "This measurement is outdated. Your latest recorded heart rate is 72 beats per minute, recorded December 28 at 3:30 PM UTC."
 DUMMY_SECRET = "synthetic-portal-secret-not-for-live-use"
 
 

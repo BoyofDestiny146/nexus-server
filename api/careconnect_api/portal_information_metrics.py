@@ -230,9 +230,24 @@ OUTDATED_AFTER_S = 24 * 60 * 60
 
 # Request lifetime from the finalized contract example.
 REQUEST_TTL_S = 30
+CONVERSATIONAL_TTL_S = 25
+QUESTION_MAX = 500
+STRUCTURED_SPOKEN_MAX = 500
+CONVERSATIONAL_SPOKEN_MAX = 800
 REQUEST_ID_MAX = 64
 COMPANION_ID_MAX = 64
 REGISTERED_DEVICE_ID_MAX = 128
+REQUEST_MODES = ("structured", "conversational")
+PERIODS = ("latest", "today", "yesterday", "24h", "7d", "14d", "30d")
+
+
+def normalize_request_mode(raw: Any) -> str:
+    value = str(raw or "").strip().lower()
+    if not value or value == "structured":
+        return "structured"
+    if value == "conversational":
+        return "conversational"
+    raise ValueError("requestMode must be structured or conversational")
 
 
 def _text(raw: Any, limit: int) -> str:

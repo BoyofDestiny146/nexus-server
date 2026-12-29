@@ -1,0 +1,64 @@
+{
+  "name": "Conversational Portal Information",
+  "libraryType": "care_wellness",
+  "enabled": false,
+  "description": "Inactive development template. Do not bind or activate for live Agents.",
+  "triggers": [
+    {
+      "name": "Latest blood oxygen",
+      "phrases": ["What is my latest blood oxygen?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Blood oxygen this week",
+      "phrases": ["How has my blood oxygen changed over the last week?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Heart rate and oxygen this week",
+      "phrases": ["Can you explain my heart rate and oxygen together this week?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Assigned caregivers",
+      "phrases": ["Who are my assigned caregivers?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "caregiver_assignment"
+        }
+      ]
+    }
+  ]
+}

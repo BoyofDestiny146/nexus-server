@@ -52,6 +52,12 @@
     },
     "registeredDeviceId": { "type": "string", "minLength": 1, "maxLength": 128 },
     "generatedAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$" },
-    "expiresAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$" }
+    "expiresAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$" },
+    "requestMode": { "type": "string", "enum": ["structured", "conversational"] },
+    "question": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "includeLatest": { "type": "boolean" },
+    "period": { "type": "string", "enum": ["latest", "today", "yesterday", "24h", "7d", "14d", "30d"] },
+    "periodFrom": { "type": "string" },
+    "periodTo": { "type": "string" }
   }
 }

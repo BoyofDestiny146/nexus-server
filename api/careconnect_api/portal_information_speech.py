@@ -6,10 +6,13 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .portal_information_metrics import (
+    CONVERSATIONAL_SPOKEN_MAX,
     OUTDATED_AFTER_S,
+    STRUCTURED_SPOKEN_MAX,
     metric_label,
     metric_unit,
 )
+from .resident_speech import looks_like_provider_error, safe_resident_text
 
 UNAVAILABLE_SPEECH = "The portal information is unavailable right now."
 OUTDATED_PREFIX = "This measurement is outdated. "
@@ -108,8 +111,8 @@ def _value_text(metric: str | None, facts: dict[str, Any]) -> str | None:
     return str(value)
 
 
-def _safe(spoken: str) -> str | None:
-    clipped = spoken[:500]
+def _safe(spoken: str, *, limit: int = STRUCTURED_SPOKEN_MAX) -> str | None:
+    clipped = spoken[:limit]
     lower = clipped.casefold()
     if any(word in lower for word in FORBIDDEN_SPEECH):
         return None
@@ -204,4 +207,17 @@ def speech_from_validated_response(
     if not spoken:
         return None, "empty_report"
     safe = _safe(spoken)
+    return (safe, None) if safe else (None, "unsafe_speech")
+
+
+def conversational_speech_from_validated_response(body: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Speak validated BridgingCare conversational spoken text. Facts stay supporting context."""
+    spoken = str(body.get("spoken") or "").strip()
+    if not spoken:
+        return None, "empty_report"
+    if len(spoken) > CONVERSATIONAL_SPOKEN_MAX:
+        return None, "spoken_too_long"
+    if looks_like_provider_error(spoken):
+        return safe_resident_text(spoken), None
+    safe = _safe(spoken, limit=CONVERSATIONAL_SPOKEN_MAX)
     return (safe, None) if safe else (None, "unsafe_speech")

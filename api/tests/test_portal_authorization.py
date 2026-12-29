@@ -36,7 +36,7 @@ CLIENT_B = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 SYNTH_COMPANION = "Nx-SYNTH-PI-01"
 SYNTH_ACCOUNT = "0a0a0a0a-0a0a-40a0-80a0-0a0a0a0a0a01"
 SYNTH_CLIENT = "0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b01"
-HEART_SPEECH = "Your latest recorded heart rate is 72 beats per minute, recorded December 28 at 3:30 PM UTC."
+HEART_SPEECH = "This measurement is outdated. Your latest recorded heart rate is 72 beats per minute, recorded December 28 at 3:30 PM UTC."
 
 
 @pytest.fixture(autouse=True)

@@ -483,6 +483,14 @@ async def mock_portal_information(request: dict[str, Any]) -> tuple[int | None, 
         )
         return 200, body, None
 
+    if "metricHint" in request:
+        return 400, _envelope(request, "unavailable", error_code="invalid_request"), "unavailable"
+    request_mode = str(request.get("requestMode") or "").strip()
+    if request_mode == "conversational":
+        return _mock_conversational(request)
+    if request.get("question") or request.get("includeLatest") is not None or request.get("period") or request.get("periodFrom") or request.get("periodTo"):
+        return 400, _envelope(request, "unavailable", error_code="invalid_request"), "unavailable"
+
     info_type = str(request.get("informationType") or "")
     if info_type in UNSUPPORTED_PORTAL_TYPES or info_type not in SUPPORTED_INFORMATION_TYPES:
         return 200, _unavailable(request), None
@@ -499,6 +507,94 @@ async def mock_portal_information(request: dict[str, Any]) -> tuple[int | None, 
     if MOCK_RAW_BODY is not None:
         return 200, MOCK_RAW_BODY, None
     return 200, build_success_response(request, facts), None
+
+
+def _conversational_facts(metric_fact: dict[str, Any], *, intent: str, period: str | None = None) -> dict[str, Any]:
+    facts: dict[str, Any] = {
+        "requestMode": "conversational",
+        "answerKind": "recorded" if intent == "latest" else "calculated",
+        "interpretedIntent": intent,
+        "latestKind": "latest_recorded_measurement",
+        "measurements": [deepcopy(metric_fact)],
+        "aiInvoked": False,
+        "aiUsed": False,
+        "aiStatus": "not_requested",
+    }
+    if period:
+        facts["period"] = period
+        facts["latestKind"] = "latest_recorded_and_period_summary"
+    return facts
+
+
+def _mock_conversational(request: dict[str, Any]) -> tuple[int | None, Any, str | None]:
+    question = str(request.get("question") or "").strip()
+    if not question or len(question) > 500:
+        return 400, _envelope(request, "unavailable", error_code="invalid_request"), "unavailable"
+    info_type = str(request.get("informationType") or "")
+    if info_type in UNSUPPORTED_PORTAL_TYPES or info_type not in SUPPORTED_INFORMATION_TYPES:
+        return 200, _unavailable(request), None
+    key = (str(request.get("accountId") or ""), str(request.get("clientId") or ""))
+    catalog = SYNTHETIC_FACTS.get(key) or {}
+    lowered = question.casefold()
+    if info_type == "caregiver_assignment" or "caregiver" in lowered:
+        entry = catalog.get("caregiver_assignment") or {}
+        facts = deepcopy(entry.get("facts") if isinstance(entry, dict) else {}) or {}
+        facts.update(
+            {
+                "requestMode": "conversational",
+                "answerKind": "recorded",
+                "interpretedIntent": "caregiver_assignment",
+                "aiInvoked": False,
+                "aiUsed": False,
+                "aiStatus": "not_requested",
+            }
+        )
+        body = build_success_response(request, facts)
+        body["spoken"] = "Assigned caregivers: Alex Rivera."
+        return 200, body, None
+    metrics = catalog.get("metrics") or {}
+    spo2 = metrics.get(("j_style", "spo2"))
+    heart = metrics.get(("j_style", "heartRate"))
+    if "explain" in lowered and heart and spo2:
+        facts = {
+            "requestMode": "conversational",
+            "answerKind": "calculated",
+            "interpretedIntent": "explanation",
+            "measurements": [deepcopy(heart), deepcopy(spo2)],
+            "aiInvoked": False,
+            "aiUsed": False,
+            "aiStatus": "not_requested",
+        }
+        body = build_success_response(request, facts)
+        body["spoken"] = (
+            "Your latest recorded heart rate is 72 beats per minute and blood oxygen is 97 percent."
+        )
+        return 200, body, None
+    if ("week" in lowered or "changed" in lowered) and spo2:
+        facts = _conversational_facts(spo2, intent="history", period="7d")
+        body = build_success_response(request, facts)
+        body["spoken"] = "Your recorded blood oxygen over the last week stayed near 97 percent."
+        return 200, body, None
+    if spo2 and any(token in lowered for token in ("oxygen", "spo2", "o2", "saturation")):
+        facts = _conversational_facts(spo2, intent="latest")
+        body = build_success_response(request, facts)
+        body["spoken"] = "Of course. Your most recent blood oxygen reading was 97 percent, recorded December 28 at 3:30 PM UTC."
+        return 200, body, None
+    selected = _select_metric_fact(catalog, request)
+    if not selected:
+        return 200, _unavailable(request), None
+    if isinstance(selected, dict) and "measurements" in selected:
+        measurement = (selected.get("measurements") or [None])[0]
+    else:
+        measurement = selected
+    if not isinstance(measurement, dict):
+        return 200, _unavailable(request), None
+    facts = _conversational_facts(measurement, intent="latest")
+    body = build_success_response(request, facts)
+    metric = str(measurement.get("metric") or "measurement")
+    value = measurement.get("value")
+    body["spoken"] = f"Your latest recorded {metric} is {value}."
+    return 200, body, None
 
 
 def parse_adapter_body(body: Any) -> tuple[dict[str, Any] | None, str | None]:

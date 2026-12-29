@@ -169,6 +169,17 @@ _PORTAL_METRIC_GROUPS: tuple[tuple[str, tuple[tuple[str, ...], ...]], ...] = (
 )
 
 
+def _trigger_is_conversational_portal(trigger: dict[str, Any]) -> bool:
+    actions = trigger.get("actions") or []
+    if not isinstance(actions, list):
+        return False
+    for action in actions:
+        if isinstance(action, dict) and action.get("type") == "portal_information_request":
+            if str(action.get("requestMode") or "").strip().lower() == "conversational":
+                return True
+    return False
+
+
 def _mentioned_portal_metrics(utter_tokens: list[str]) -> set[str]:
     found: set[str] = set()
     for name, groups in _PORTAL_METRIC_GROUPS:
@@ -282,14 +293,17 @@ def select_trigger(
         }
 
     if len(_mentioned_portal_metrics(tokenize(utterance))) > 1:
-        return {
-            "matched": False,
-            "ambiguous": True,
-            "negated": False,
-            "reason": "ambiguous",
-            "trigger": None,
-            "candidates": [item.get("name") for item in hits],
-        }
+        conversational_hits = [item for item in hits if _trigger_is_conversational_portal(item)]
+        if not conversational_hits:
+            return {
+                "matched": False,
+                "ambiguous": True,
+                "negated": False,
+                "reason": "ambiguous",
+                "trigger": None,
+                "candidates": [item.get("name") for item in hits],
+            }
+        hits = conversational_hits
 
     hits.sort(
         key=lambda item: (
