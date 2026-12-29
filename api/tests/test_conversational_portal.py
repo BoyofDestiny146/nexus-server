@@ -158,8 +158,14 @@ def test_conversational_fixture_is_inactive_and_unassigned():
     assert OXYGEN_QUESTION in phrases
     assert WEEK_QUESTION in phrases
     assert EXPLAIN_QUESTION in phrases
+    oxygen = next(item for item in fixture["triggers"] if item["name"] == "Latest blood oxygen")
+    assert oxygen["actions"][0]["informationType"] == "latest_sensor_measurement"
+    assert "metric" not in oxygen["actions"][0]
+    assert "sensorType" not in oxygen["actions"][0]
     for item in fixture["triggers"]:
         assert item["actions"][0]["requestMode"] == "conversational"
+        assert "metric" not in item["actions"][0]
+        assert "sensorType" not in item["actions"][0]
 
 
 def test_conversational_payload_omits_unconfigured_fields():

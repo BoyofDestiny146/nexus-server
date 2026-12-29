@@ -294,8 +294,8 @@ function LibraryView() {
       portalRequest: Boolean(portalRequest),
       requestMode: portalRequest?.requestMode === "conversational" ? "conversational" : "structured",
       informationType: portalRequest?.informationType || "latest_sensor_measurement",
-      sensorType: portalRequest?.sensorType || "j_style",
-      metric: portalRequest?.metric || "heartRate",
+      sensorType: portalRequest ? (portalRequest.sensorType || "") : "j_style",
+      metric: portalRequest ? (portalRequest.metric || "") : "heartRate",
       registeredDeviceId: portalRequest?.registeredDeviceId || portalRequest?.deviceId || "",
       showAdvanced: false,
       priority: item.priority,
@@ -333,8 +333,8 @@ function LibraryView() {
         portalAction.requestMode = "conversational";
       }
       if (form.informationType === "latest_sensor_measurement") {
-        portalAction.sensorType = form.sensorType;
-        portalAction.metric = form.metric;
+        if (form.sensorType) portalAction.sensorType = form.sensorType;
+        if (form.metric) portalAction.metric = form.metric;
         if (form.registeredDeviceId.trim()) portalAction.registeredDeviceId = form.registeredDeviceId.trim();
       }
       actions.push(portalAction);
@@ -526,14 +526,16 @@ function LibraryView() {
                       <select className="input" value={form.sensorType} onChange={(e) => {
                         const sensorType = e.target.value;
                         const metrics = metricsForSensor(meta, sensorType);
-                        setForm({ ...form, sensorType, metric: metrics[0] || "" });
+                        setForm({ ...form, sensorType, metric: sensorType ? (metrics[0] || "") : "" });
                       }} aria-label="Portal sensor type">
+                        <option value="">Not configured</option>
                         {(meta?.portalSensorTypes || Object.keys(SENSOR_LABELS)).map((sensorType) => (
                           <option key={sensorType} value={sensorType}>{meta?.portalSensorTypeLabels?.[sensorType] || SENSOR_LABELS[sensorType] || sensorType}</option>
                         ))}
                       </select>
                       <select className="input" value={form.metric} onChange={(e) => setForm({ ...form, metric: e.target.value })} aria-label="Portal metric">
-                        {metricsForSensor(meta, form.sensorType).map((metric) => (
+                        <option value="">Not configured</option>
+                        {(form.sensorType ? metricsForSensor(meta, form.sensorType) : []).map((metric) => (
                           <option key={metric} value={metric}>{METRIC_LABELS[metric] || metric}</option>
                         ))}
                       </select>
