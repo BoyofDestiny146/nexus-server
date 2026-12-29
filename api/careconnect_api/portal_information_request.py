@@ -20,9 +20,16 @@ from .conversation_triggers import authorized_resident_id, resolve_agent_type
 from .models import AiAgent, CcPortalInformationRequest
 from .portal_authorization import portal_execute_authorized, resolve_portal_mapping
 from .portal_execution_setting import portal_execution_runtime_enabled
+from .portal_information_deadline import (
+    conversational_http_timeout_s,
+    local_processing_deadline,
+    timely_acceptance,
+)
 from .portal_information_http import post_portal_information
 from .portal_information_metrics import (
+    CHECKING_READINGS_SPEECH,
     COMPANION_ID_MAX,
+    CONVERSATIONAL_LOCAL_MARGIN_S,
     CONVERSATIONAL_TTL_S,
     PERIODS,
     QUESTION_MAX,
@@ -315,7 +322,9 @@ def validate_portal_response(
         return None, "invalid_json"
     expires = _parse_z(str(context.get("expiration")))
     current = now or _now()
-    if expires is not None and current > expires:
+    conversational = str(context.get("requestMode") or "") == "conversational"
+    validation_deadline = local_processing_deadline(expires) if conversational else expires
+    if validation_deadline is not None and current > validation_deadline:
         return None, "expired"
     generated = _parse_z(generated_raw)
     if generated is not None and expires is not None and generated > expires:
@@ -411,6 +420,7 @@ def _result(
         "context": _public_context(context),
         "speak": session_connected and bool(spoken),
         "duplicateSpeech": False,
+        "acknowledgement": None,
     }
     if extra:
         payload.update(extra)
@@ -519,14 +529,31 @@ async def execute_portal_information_request(
             adapter = "mock"
             http_status, raw_body, error = await mock_portal_information(payload)
         else:
-            http_status, raw_body, error = await post_portal_information(payload)
+            timeout_s = None
+            if str(context.get("requestMode") or "") == "conversational":
+                timeout_s = conversational_http_timeout_s(context.get("expiration"))
+            http_status, raw_body, error = await post_portal_information(payload, timeout_s=timeout_s)
     else:
         # Mock adapter only. Never POST to a live Portal endpoint.
         http_status, raw_body, error = await mock_portal_information(payload)
         adapter = "mock"
 
+    accepted_at = _now()
     expires = _parse_z(str(context.get("expiration")))
-    if expires is not None and _now() > expires:
+    conversational = str(context.get("requestMode") or "") == "conversational"
+    if expires is not None and not timely_acceptance(accepted_at, expires):
+        spoken = EXPIRED_SPEECH
+        await _store_request(db, context, status="expired", spoken=spoken, response={"reason": "expired"})
+        return _result(
+            status="expired",
+            reason="expired",
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter=adapter,
+        )
+    local_deadline = local_processing_deadline(expires) if conversational else expires
+    if local_deadline is not None and _now() > local_deadline:
         spoken = EXPIRED_SPEECH
         await _store_request(db, context, status="expired", spoken=spoken, response={"reason": "expired"})
         return _result(
@@ -648,6 +675,9 @@ async def execute_portal_information_request(
             "facts": (valid or {}).get("facts") or {},
             "originAgentId": context["agentId"],
             "originSessionId": context.get("conversationSessionId"),
+            "acknowledgement": CHECKING_READINGS_SPEECH
+            if str(context.get("requestMode") or "") == "conversational"
+            else None,
         },
     )
 
@@ -729,8 +759,20 @@ async def originating_delivery_target(
     if session_id and row.conversation_session_id and row.conversation_session_id != session_id:
         return {"allowed": False, "reason": "session_mismatch"}
     expires = row.expires_at
-    if expires is not None and datetime.now() > expires:
-        return {"allowed": False, "reason": "expired"}
+    if expires is not None:
+        conversational = False
+        try:
+            stored = json.loads(row.response_json or "{}")
+            facts = stored.get("facts") if isinstance(stored.get("facts"), dict) else {}
+            conversational = str(facts.get("requestMode") or "") == "conversational"
+        except (TypeError, ValueError, json.JSONDecodeError):
+            conversational = False
+        deadline = expires + timedelta(seconds=CONVERSATIONAL_LOCAL_MARGIN_S) if conversational else expires
+        now = datetime.now()
+        compare = deadline.replace(tzinfo=None) if getattr(deadline, "tzinfo", None) else deadline
+        current = now.replace(tzinfo=None) if getattr(now, "tzinfo", None) else now
+        if current > compare:
+            return {"allowed": False, "reason": "expired"}
     return {
         "allowed": True,
         "agentId": row.agent_id,

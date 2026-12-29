@@ -14,6 +14,7 @@ on cc_sam_session. Follow-up Yes/No is separate from session helpfulness.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
 from typing import Any
@@ -138,18 +139,25 @@ async def sam_conversation(
     question = payload.get("question") if isinstance(payload.get("question"), str) else ""
     if virtual_agent_id and question.strip():
         from ..conversation_triggers import evaluate_conversation_turn
+        from ..portal_information_metrics import CONVERSATIONAL_WAIT_S
 
-        trigger = await evaluate_conversation_turn(
-            db,
-            utterance=question.strip()[:1024],
-            agent_id=virtual_agent_id,
-            session_id=claim.session_id if claim is not None else None,
-            device_mac=None,
-            source="virtual_conversation",
-            dry_run=False,
-            execute=True,
-            session_connected=True,
-        )
+        try:
+            trigger = await asyncio.wait_for(
+                evaluate_conversation_turn(
+                    db,
+                    utterance=question.strip()[:1024],
+                    agent_id=virtual_agent_id,
+                    session_id=claim.session_id if claim is not None else None,
+                    device_mac=None,
+                    source="virtual_conversation",
+                    dry_run=False,
+                    execute=True,
+                    session_connected=True,
+                ),
+                timeout=float(CONVERSATIONAL_WAIT_S),
+            )
+        except asyncio.TimeoutError:
+            trigger = {"handled": False, "reason": "timeout"}
         if trigger.get("handled"):
             spoken = str(trigger.get("spokenResponse") or "").strip() or "Okay."
             result = {

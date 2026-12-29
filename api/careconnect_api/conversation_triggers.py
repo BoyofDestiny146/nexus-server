@@ -59,6 +59,7 @@ async def evaluate_conversation_turn(
     message_id: int | None = None,
     agent_type: str | None = None,
     session_connected: bool = True,
+    preview_only: bool = False,
 ) -> dict[str, Any]:
     resolved_type = agent_type or await resolve_agent_type(db, agent_id)
     # Virtual Agent evaluation never requires a MAC. Solid Agents may omit a
@@ -77,6 +78,7 @@ async def evaluate_conversation_turn(
         session_id=session_id,
         agent_type=resolved_type,
         session_connected=session_connected,
+        preview_only=preview_only,
     )
     result["agentType"] = resolved_type
     result["sessionId"] = session_id

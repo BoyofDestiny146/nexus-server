@@ -138,6 +138,7 @@ class VoiceIn(BaseModel):
     messageId: int | None = None
     sessionId: str | None = Field(default=None, max_length=80)
     sessionConnected: bool = True
+    previewOnly: bool = False
 
 
 class EnabledIn(BaseModel):
@@ -592,10 +593,11 @@ async def internal_evaluate_trigger(
         session_id=payload.sessionId,
         device_mac=payload.deviceMac,
         source="voice",
-        dry_run=False,
-        execute=True,
+        dry_run=bool(payload.previewOnly),
+        execute=not bool(payload.previewOnly),
         message_id=payload.messageId,
         session_connected=payload.sessionConnected,
+        preview_only=bool(payload.previewOnly),
     )
 
 

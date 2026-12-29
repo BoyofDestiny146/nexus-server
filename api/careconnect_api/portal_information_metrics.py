@@ -231,6 +231,11 @@ OUTDATED_AFTER_S = 24 * 60 * 60
 # Request lifetime from the finalized contract example.
 REQUEST_TTL_S = 30
 CONVERSATIONAL_TTL_S = 25
+# Bounded local validation and speech after a timely conversational acceptance.
+CONVERSATIONAL_LOCAL_MARGIN_S = 3
+# XiaoZhi and Virtual Agent waits must cover the conversational window.
+CONVERSATIONAL_WAIT_S = CONVERSATIONAL_TTL_S + CONVERSATIONAL_LOCAL_MARGIN_S
+CHECKING_READINGS_SPEECH = "Let me check your recorded readings."
 QUESTION_MAX = 500
 STRUCTURED_SPOKEN_MAX = 500
 CONVERSATIONAL_SPOKEN_MAX = 800

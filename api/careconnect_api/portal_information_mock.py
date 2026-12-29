@@ -555,11 +555,13 @@ def _mock_conversational(request: dict[str, Any]) -> tuple[int | None, Any, str 
     metrics = catalog.get("metrics") or {}
     spo2 = metrics.get(("j_style", "spo2"))
     heart = metrics.get(("j_style", "heartRate"))
-    if "explain" in lowered and heart and spo2:
+    mentions_heart = any(token in lowered for token in ("heart rate", "pulse", "heartrate"))
+    mentions_oxygen = any(token in lowered for token in ("oxygen", "spo2", "o2", "saturation"))
+    if (("explain" in lowered or "compare" in lowered or " and " in lowered) and mentions_heart and mentions_oxygen and heart and spo2):
         facts = {
             "requestMode": "conversational",
             "answerKind": "calculated",
-            "interpretedIntent": "explanation",
+            "interpretedIntent": "explanation" if "explain" in lowered else "comparison",
             "measurements": [deepcopy(heart), deepcopy(spo2)],
             "aiInvoked": False,
             "aiUsed": False,
@@ -569,6 +571,21 @@ def _mock_conversational(request: dict[str, Any]) -> tuple[int | None, Any, str 
         body["spoken"] = (
             "Your latest recorded heart rate is 72 beats per minute and blood oxygen is 97 percent."
         )
+        return 200, body, None
+    if mentions_heart and heart and ("two weeks" in lowered or "14" in lowered or "fourteen" in lowered):
+        facts = _conversational_facts(heart, intent="history", period="14d")
+        body = build_success_response(request, facts)
+        body["spoken"] = "Your recorded heart rate over the last two weeks stayed near 72 beats per minute."
+        return 200, body, None
+    if mentions_heart and heart and ("week" in lowered or "changed" in lowered or "lately" in lowered):
+        facts = _conversational_facts(heart, intent="history", period="7d")
+        body = build_success_response(request, facts)
+        body["spoken"] = "Your recorded heart rate over the last week stayed near 72 beats per minute."
+        return 200, body, None
+    if mentions_heart and heart:
+        facts = _conversational_facts(heart, intent="latest")
+        body = build_success_response(request, facts)
+        body["spoken"] = "Your latest recorded heart rate is 72 beats per minute."
         return 200, body, None
     if ("14" in lowered or "fourteen" in lowered) and spo2:
         facts = _conversational_facts(spo2, intent="history", period="14d")
@@ -586,7 +603,7 @@ def _mock_conversational(request: dict[str, Any]) -> tuple[int | None, Any, str 
         body = build_success_response(request, facts)
         body["spoken"] = "Your recorded blood oxygen over the last week stayed near 97 percent."
         return 200, body, None
-    if spo2 and any(token in lowered for token in ("oxygen", "spo2", "o2", "saturation")):
+    if spo2 and mentions_oxygen:
         facts = _conversational_facts(spo2, intent="latest")
         body = build_success_response(request, facts)
         body["spoken"] = "Of course. Your most recent blood oxygen reading was 97 percent, recorded December 28 at 3:30 PM UTC."

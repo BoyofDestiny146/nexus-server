@@ -629,6 +629,8 @@ def post_command_trigger(
     session_id: str | None = None,
     message_id: int | None = None,
     session_connected: bool = True,
+    preview_only: bool = False,
+    timeout_s: float | None = None,
 ) -> dict | None:
     """Evaluate deterministic command triggers. No secrets."""
     token = _token()
@@ -639,17 +641,23 @@ def post_command_trigger(
         "utterance": (utterance or "")[:1024],
         "deviceMac": device_mac,
         "sessionConnected": bool(session_connected),
+        "previewOnly": bool(preview_only),
     }
     if session_id:
         payload["sessionId"] = str(session_id)[:80]
     if message_id is not None:
         payload["messageId"] = int(message_id)
+    # Conversational Portal answers may take up to 25 seconds, plus a short
+    # local processing margin. XiaoZhi cannot know Request Mode until evaluate
+    # returns, so the shared wait covers that window. Structured and Bio-Watch
+    # calls still finish inside their existing shorter clocks.
+    wait_s = 2.0 if preview_only else float(timeout_s if timeout_s is not None else 28.0)
     try:
         resp = httpx.post(
             COMMAND_TRIGGER_URL,
             json=payload,
             headers={"X-Internal-Token": token},
-            timeout=12.0,
+            timeout=wait_s,
         )
         if resp.status_code >= 400:
             log.warning("command trigger http=%s", resp.status_code)

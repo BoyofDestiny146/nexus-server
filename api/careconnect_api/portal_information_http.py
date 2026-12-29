@@ -87,6 +87,7 @@ async def post_portal_information(
     payload: dict[str, Any],
     *,
     transport: httpx.AsyncBaseTransport | None = None,
+    timeout_s: float | None = None,
 ) -> tuple[int | None, Any, str | None]:
     """POST the request envelope once. Returns (http_status, body_or_raw, error)."""
     if not portal_information_execute_enabled() and transport is None:
@@ -100,7 +101,13 @@ async def post_portal_information(
         return None, {}, "credential_not_configured"
     if key:
         headers["Authorization"] = f"x-api-key {key}"
-    timeout = float(getattr(settings, "bridgingcare_timeout_s", 5.0) or 5.0)
+    # Structured requests keep the existing BridgingCare timeout. Conversational
+    # callers pass the remaining shared deadline.
+    timeout = float(
+        timeout_s
+        if timeout_s is not None
+        else (getattr(settings, "bridgingcare_timeout_s", 5.0) or 5.0)
+    )
     try:
         async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
             resp = await client.post(

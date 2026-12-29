@@ -2,6 +2,7 @@ from core.handle.sendAudioHandle import send_stt_message
 from core.handle.intentHandler import handle_user_intent
 from core.utils.output_counter import check_device_output_limit
 from core.handle.abortHandle import handleAbortMessage
+import threading
 import time
 import asyncio
 import json
@@ -131,17 +132,49 @@ async def startToChat(conn, text):
     # Deterministic command triggers run after ASR and before the LLM.
     # AI-intent triggers stay on the existing function-call path.
     trigger = None
+    acknowledgement_spoken = False
+    checking_speech = "Let me check your recorded readings."
     try:
         from config.careconnect_db import lookup_agent_id, post_command_trigger
 
         agent_id = getattr(conn, "cc_agent_id", None) or lookup_agent_id(conn.device_id or "")
-        trigger = post_command_trigger(
+        preview = post_command_trigger(
             agent_id or "",
             chat_text,
             getattr(conn, "device_id", None),
             session_id=getattr(conn, "session_id", None),
             session_connected=True,
+            preview_only=True,
         )
+        preview_conversational = bool(preview and preview.get("matched") and preview.get("conversationalPortal"))
+        result_box: dict = {}
+
+        def _evaluate() -> None:
+            result_box["trigger"] = post_command_trigger(
+                agent_id or "",
+                chat_text,
+                getattr(conn, "device_id", None),
+                session_id=getattr(conn, "session_id", None),
+                session_connected=True,
+            )
+
+        worker = threading.Thread(target=_evaluate, daemon=True)
+        worker.start()
+        worker.join(1.0)
+        speak = getattr(conn, "_cc_speak_now", None)
+        if (
+            worker.is_alive()
+            and preview_conversational
+            and callable(speak)
+            and not acknowledgement_spoken
+        ):
+            try:
+                speak(checking_speech, log_turn=False)
+                acknowledgement_spoken = True
+            except Exception:
+                pass
+        worker.join()
+        trigger = result_box.get("trigger")
     except Exception as exc:
         conn.logger.bind(tag=TAG).debug(f"command trigger lookup failed: {exc}")
         trigger = None
@@ -170,6 +203,8 @@ async def startToChat(conn, text):
             spoken = spoken or ""
         elif not spoken:
             spoken = "Okay."
+        if spoken == checking_speech:
+            spoken = "" if acknowledgement_spoken else spoken
         if spoken and callable(speak):
             try:
                 speak(spoken)

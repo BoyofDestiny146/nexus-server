@@ -528,8 +528,12 @@ async def evaluate_utterance(
     session_id: str | None = None,
     agent_type: str | None = None,
     session_connected: bool = True,
+    preview_only: bool = False,
 ) -> dict[str, Any]:
     started = time.perf_counter()
+    if preview_only:
+        execute = False
+        dry_run = True
     from .command_trigger_library import effective_triggers_for_agent, resolve_execution_mac
     from .trigger_conflict import resolve_calendar_information_conflict
 
@@ -595,6 +599,13 @@ async def evaluate_utterance(
             "arguments": trigger.get("arguments") or {},
             "spokenResponse": trigger.get("spokenResponse"),
         }
+    )
+    actions = trigger.get("actions") or []
+    base["conversationalPortal"] = any(
+        isinstance(item, dict)
+        and item.get("type") == "portal_information_request"
+        and str(item.get("requestMode") or "").strip().lower() == "conversational"
+        for item in (actions if isinstance(actions, list) else [])
     )
 
     if trigger.get("matchingMethod") == MATCH_AI_INTENT:
@@ -721,6 +732,8 @@ async def evaluate_utterance(
             spoken = portal_request.get("message")
         base["portalInformation"] = portal_request
         base["speak"] = bool(portal_request.get("speak")) and session_connected
+        if portal_request.get("acknowledgement"):
+            base["acknowledgement"] = portal_request.get("acknowledgement")
         if not session_connected:
             spoken = ""
             base["speak"] = False
