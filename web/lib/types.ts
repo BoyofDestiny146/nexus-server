@@ -181,7 +181,9 @@ export interface MedicalAssessment {
   id: number;
   agentId: string;
   forDate: string;
-  riskLevel: RiskLevel;
+  status?: "completed" | "failed" | "unavailable" | string | null;
+  riskLevel: RiskLevel | null;
+  lastSuccessful?: MedicalAssessment | null;
   confidence: number | null;
   concerns: string[];
   recommendations: string[];

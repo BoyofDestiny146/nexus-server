@@ -78,6 +78,15 @@ async def _run_assessment(db: AsyncSession, agent_id: str, message_id: int | Non
     )
     if row is None:
         return {"status": "failed", "reason": "assessment_unavailable"}
+    from .assessment_status import assessment_completed, public_status
+
+    if not assessment_completed(row):
+        return {
+            "status": public_status(row),
+            "assessmentId": row.id,
+            "riskLevel": None,
+            "reason": "assessment_failed",
+        }
     return {
         "status": "completed",
         "assessmentId": row.id,

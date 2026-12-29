@@ -401,7 +401,7 @@ def test_care_wellness_runner_source_is_unchanged():
     assert '"temperature": 0.2' in RUNNER_SRC
     assert ".order_by(AiAgentChatHistory.id.asc())" in RUNNER_SRC
     assert ".limit(settings.triage_max_messages)" in RUNNER_SRC
-    assert 'TriageResult("low", 0.0, [], [])' in RUNNER_SRC
+    assert 'TriageResult.unavailable("no_source_messages")' in RUNNER_SRC
     assert "ALLOWED_LEVELS = {\"low\", \"moderate\", \"elevated\", \"urgent\"}" in RUNNER_SRC
     assert "revel_status_for_agent" in RUNNER_SRC
     assert "compose_assessment_dialogue" in RUNNER_SRC

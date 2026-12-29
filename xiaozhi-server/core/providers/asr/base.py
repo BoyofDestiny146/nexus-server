@@ -161,6 +161,47 @@ class ASRProviderBase(ABC):
             # 处理结果
             raw_text, file_path = results.get("asr", ("", None))
             speaker_name = results.get("voiceprint", None)
+
+            # careconnect: keep uncertain or wrong-language transcripts out of
+            # the conversation. Agent language wins when it is configured.
+            try:
+                from core.utils.resident_speech import recognition_decision
+
+                agent_language = None
+                try:
+                    from config.careconnect_db import lookup_agent_language
+
+                    agent_language = lookup_agent_language(
+                        getattr(conn, "device_id", "") or ""
+                    )
+                except Exception:
+                    agent_language = None
+                decision = recognition_decision(
+                    raw_text,
+                    agent_language=agent_language,
+                    asr_language=getattr(self, "language", None),
+                    confidence=None,
+                )
+                logger.bind(tag=TAG).info(
+                    "ASR language check agent_language=%s asr_language=%s confidence=unavailable reason=%s",
+                    agent_language or "",
+                    getattr(self, "language", "") or "",
+                    decision["reason"],
+                )
+                if raw_text and not decision["accept"]:
+                    logger.bind(tag=TAG).info(
+                        "ASR transcript rejected reason=%s", decision["reason"]
+                    )
+                    speak = getattr(conn, "_cc_speak_now", None)
+                    if decision.get("speak") and callable(speak):
+                        speak(decision["speak"])
+                    raw_text = ""
+            except Exception as exc:
+                # A failed language check must not drop a usable transcript.
+                # The configured ASR language still applies on the next turn.
+                logger.bind(tag=TAG).warning(
+                    "ASR language check skipped: %s", type(exc).__name__
+                )
             
             # 记录识别结果
             if raw_text:

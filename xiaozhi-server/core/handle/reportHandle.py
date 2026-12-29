@@ -35,11 +35,19 @@ def report(conn, type, text, opus_data, report_time):
     try:
         # careconnect doesn't persist audio data — the bridge convention is
         # to store text only. Skip the opus→wav decode entirely.
+        spoken = text
+        if type == 2:
+            try:
+                from core.utils.resident_speech import assistant_context_text
+
+                spoken = assistant_context_text(text)
+            except Exception:
+                spoken = "I'm sorry, I'm having a little trouble with that right now. We can try again."
         manage_report(
             mac_address=conn.device_id,
             session_id=conn.session_id,
             chat_type=type,
-            content=text,
+            content=spoken,
             audio=None,
             report_time=report_time,
         )

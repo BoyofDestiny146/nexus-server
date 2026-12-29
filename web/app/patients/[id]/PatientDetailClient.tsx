@@ -485,10 +485,22 @@ function PatientDetailView({ id }: { id: string }) {
             <h1 className="display-1 text-slate-deep leading-[1.05]">{agent.agentName}</h1>
             <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12px] text-slate-muted">
               <RiskBadge
-                level={latest?.riskLevel ?? null}
+                level={
+                  latest?.status === "failed" || latest?.status === "unavailable"
+                    ? (latest.lastSuccessful?.riskLevel ?? null)
+                    : (latest?.riskLevel ?? null)
+                }
                 className="px-2.5 py-1 text-[12px]"
               />
-              {latest?.confidence != null && (
+              {(latest?.status === "failed" || latest?.status === "unavailable") && (
+                <>
+                  <span className="text-slate-line" aria-hidden="true">·</span>
+                  <span data-testid="assessment-status-failed">
+                    assessment {latest.status}
+                  </span>
+                </>
+              )}
+              {latest?.confidence != null && latest?.status !== "failed" && latest?.status !== "unavailable" && (
                 <>
                   <span className="text-slate-line" aria-hidden="true">·</span>
                   <span className="num">confidence {(latest.confidence * 100).toFixed(0)}%</span>

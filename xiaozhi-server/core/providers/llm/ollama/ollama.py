@@ -111,8 +111,12 @@ class LLMProvider(LLMProviderBase):
                     logger.bind(tag=TAG).error(f"Error processing chunk: {e}")
 
         except Exception as e:
-            logger.bind(tag=TAG).error(f"Error in Ollama response generation: {e}")
-            yield "【Ollama服务响应异常】"
+            from core.utils.resident_speech import SAFE_PROVIDER_FAILURE, sanitize_diagnostic
+
+            logger.bind(tag=TAG).error(
+                "Ollama response generation failed: %s", sanitize_diagnostic(e)
+            )
+            yield SAFE_PROVIDER_FAILURE
 
     def response_with_functions(self, session_id, dialogue, functions=None, **kwargs):
         try:
@@ -197,5 +201,9 @@ class LLMProvider(LLMProviderBase):
                     continue
 
         except Exception as e:
-            logger.bind(tag=TAG).error(f"Error in Ollama function call: {e}")
-            yield f"【Ollama服务响应异常: {str(e)}】", None
+            from core.utils.resident_speech import SAFE_PROVIDER_FAILURE, sanitize_diagnostic
+
+            logger.bind(tag=TAG).error(
+                "Ollama function call failed: %s", sanitize_diagnostic(e)
+            )
+            yield SAFE_PROVIDER_FAILURE, None

@@ -57,23 +57,29 @@ _SYSTEM_PROMPT = _PROMPT_PATH.read_text(encoding="utf-8")
 class TriageResult:
     """Carrier for the four LLM output fields. Mirrors the Java inner class."""
 
-    __slots__ = ("risk_level", "confidence", "concerns", "recommendations")
+    __slots__ = ("risk_level", "confidence", "concerns", "recommendations", "status")
 
     def __init__(
         self,
-        risk_level: str,
-        confidence: float,
+        risk_level: str | None,
+        confidence: float | None,
         concerns: list[str] | None,
         recommendations: list[str] | None,
+        status: str = "completed",
     ):
         self.risk_level = risk_level
         self.confidence = confidence
         self.concerns = concerns or []
         self.recommendations = recommendations or []
+        self.status = status
 
     @classmethod
     def parse_error(cls, reason: str) -> "TriageResult":
-        return cls("low", 0.0, ["parse_error", reason], [])
+        return cls(None, None, ["parse_error", reason], [], status="failed")
+
+    @classmethod
+    def unavailable(cls, reason: str) -> "TriageResult":
+        return cls(None, None, [reason], [], status="unavailable")
 
 
 # ---------- helpers ----------
@@ -147,7 +153,7 @@ def _parse_llm_json(raw: str | None) -> TriageResult:
     first = trimmed.find("{")
     last = trimmed.rfind("}")
     if first < 0 or last <= first:
-        log.warning("LLM reply had no JSON object: %s", trimmed)
+        log.warning("LLM reply had no JSON object")
         return TriageResult.parse_error("no_json_object")
     try:
         parsed = json.loads(trimmed[first : last + 1])
@@ -158,15 +164,17 @@ def _parse_llm_json(raw: str | None) -> TriageResult:
     if not isinstance(parsed, dict):
         return TriageResult.parse_error("null_parse")
 
-    level = str(parsed.get("risk_level", "low")).lower().strip()
+    if "risk_level" not in parsed:
+        return TriageResult.parse_error("missing_risk_level")
+    level = str(parsed.get("risk_level", "")).lower().strip()
     # The calibration block in prompt.md uses the word "high" colloquially;
     # alias it to the schema value "urgent" so a calibrated reply doesn't
     # silently fall back to "low".
     if level == "high":
         level = "urgent"
     if level not in ALLOWED_LEVELS:
-        log.warning("LLM returned invalid risk_level '%s'", level)
-        level = "low"
+        log.warning("LLM returned invalid risk_level")
+        return TriageResult.parse_error("invalid_risk_level")
 
     c = parsed.get("confidence", 0.5)
     try:
@@ -207,10 +215,16 @@ async def _invoke_llm(dialogue: str) -> TriageResult:
         resp = await client.post(settings.ollama_url + "/api/chat", json=body)
     resp.raise_for_status()
     payload = resp.json()
+    if isinstance(payload, dict) and payload.get("error"):
+        raise RuntimeError("provider_error")
     message = payload.get("message") or {}
     content = message.get("content")
     if content is None:
         raise RuntimeError("Ollama response had no message.content")
+    from ..resident_speech import looks_like_provider_error
+
+    if looks_like_provider_error(content):
+        raise RuntimeError("provider_error_body")
     return _parse_llm_json(str(content))
 
 
@@ -279,10 +293,10 @@ async def run_for_agent(
         # Java skipped these; we write an explicit zero-confidence "no data" row so
         # the dashboard still has a per-day datapoint.
         log.warning(
-            "triage: zero messages — defaulting to risk_level=low for agent %s",
+            "triage: zero messages — assessment unavailable for agent %s",
             agent_id,
         )
-        result = TriageResult("low", 0.0, [], [])
+        result = TriageResult.unavailable("no_source_messages")
         source_count = 0
     else:
         topic_block = None
@@ -303,20 +317,25 @@ async def run_for_agent(
         except Exception as exc:  # noqa: BLE001 — every LLM failure becomes a parse-error row
             log.warning(
                 "triage: LLM call failed for agent %s on %s: %s",
-                agent_id, for_date, exc,
+                agent_id, for_date, type(exc).__name__,
             )
             result = TriageResult.parse_error(f"llm_call_failed: {type(exc).__name__}")
         source_count = len(rows)
         log.info(
-            "triage: agent=%s risk=%s confidence=%.2f source_count=%d",
-            agent_id, result.risk_level, result.confidence, source_count,
+            "triage: agent=%s status=%s risk=%s confidence=%s source_count=%d",
+            agent_id,
+            result.status,
+            result.risk_level,
+            result.confidence,
+            source_count,
         )
 
     fields: dict[str, Any] = {
         "agent_id": agent_id,
         "for_date": for_date,
         "risk_level": result.risk_level,
-        "confidence": Decimal(f"{result.confidence:.3f}"),
+        "status": result.status,
+        "confidence": None if result.confidence is None else Decimal(f"{result.confidence:.3f}"),
         "concerns_json": json.dumps(result.concerns, ensure_ascii=False),
         "recommendations_json": json.dumps(result.recommendations, ensure_ascii=False),
         "source_msg_count": source_count,

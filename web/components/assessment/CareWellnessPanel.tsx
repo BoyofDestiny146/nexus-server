@@ -3,6 +3,21 @@
 import type { MedicalAssessment, RiskLevel } from "@/lib/types";
 import { longTime, relativeTime } from "@/lib/format";
 
+function visibleConcerns(concerns: string[]): string[] {
+  return concerns.filter((item) => {
+    const value = item.trim().toLowerCase();
+    return !(
+      value === "parse_error" ||
+      value.startsWith("parse_error:") ||
+      value.startsWith("llm_call_failed") ||
+      value === "no_source_messages" ||
+      value === "invalid_risk_level" ||
+      value === "provider_error" ||
+      value === "provider_error_body"
+    );
+  });
+}
+
 export function CareWellnessPanel({
   latest,
   lastAssessmentAt,
@@ -11,6 +26,7 @@ export function CareWellnessPanel({
   lastAssessmentAt?: string | null;
 }) {
   const lastAt = latest?.generatedAt ?? lastAssessmentAt ?? null;
+  const concerns = latest ? visibleConcerns(latest.concerns) : [];
 
   return (
     <div data-testid="care-wellness-panel" className="min-w-0">
@@ -18,24 +34,43 @@ export function CareWellnessPanel({
         <div className="kicker mb-3">Latest Assessment</div>
         {latest ? (
           <>
+            {latest.status === "failed" || latest.status === "unavailable" || !latest.riskLevel ? (
+              <div data-testid="assessment-failed" className="min-w-0">
+                <div className="display-2 text-slate-deep capitalize leading-none truncate">
+                  {latest.status === "unavailable" ? "Unavailable" : "Failed"}
+                </div>
+                <p className="mt-2 text-[13px] text-slate-muted leading-relaxed">
+                  This assessment did not complete. It is not a low-risk result.
+                </p>
+                {latest.lastSuccessful?.riskLevel && (
+                  <p className="mt-2 text-[13px] text-slate-deep leading-relaxed">
+                    Last successful assessment: {latest.lastSuccessful.riskLevel}
+                    {latest.lastSuccessful.generatedAt
+                      ? ` · ${longTime(latest.lastSuccessful.generatedAt)}`
+                      : ""}
+                  </p>
+                )}
+              </div>
+            ) : (
             <div className="flex items-center gap-3 min-w-0">
               <div className="display-2 text-slate-deep capitalize leading-none truncate">
                 {latest.riskLevel}
               </div>
-              {latest.confidence != null && (
+              {latest.confidence != null && latest.riskLevel && (
                 <ConfidenceRing value={latest.confidence} level={latest.riskLevel} />
               )}
             </div>
+            )}
             <div className="text-[12px] tracking-tight text-slate-muted num mt-2">
               {relativeTime(latest.generatedAt)} · {latest.sourceMsgCount}{" "}
               {latest.sourceMsgCount === 1 ? "message" : "messages"}
             </div>
 
-            {latest.concerns.length > 0 && (
+            {concerns.length > 0 && (
               <div className="mt-6 min-w-0">
                 <div className="kicker mb-2">Concerns</div>
                 <ul className="space-y-1.5 text-[13.5px] text-slate-deep leading-relaxed">
-                  {latest.concerns.map((c, i) => (
+                  {concerns.map((c, i) => (
                     <li key={i} className="flex gap-2 min-w-0">
                       <span className="text-slate-muted shrink-0">·</span>
                       <span className="min-w-0 break-words">{c}</span>

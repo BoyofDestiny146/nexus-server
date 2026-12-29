@@ -888,7 +888,7 @@ class ConnectionHandler:
         r"\b(take|takes|taking|snap|capture|grab)\b[^.?!]*\b(photo|picture|pic|snapshot|image|shot)\b"
         r"|\bwhat\s+(do|can|am)\s+(you|i)\s+(see|seeing|looking)\b"
         r"|\bwhat\s+is\s+this\b|\bwhat\s+am\s+i\s+(holding|looking at)\b"
-        r"|\bdescribe\s+(what|this|the|it)\b|\blook\s+at\s+(this|that|it)\b"
+        r"|\bdescribe\s+(this|that|what\s+you\s+see)\b|\blook\s+at\s+(this|that|it)\b"
         r"|\bcan\s+you\s+see\b",
         re.IGNORECASE,
     )
@@ -1362,18 +1362,17 @@ class ConnectionHandler:
                     )
                 )
             else:
-                # device camera couldn't capture — apologize gently instead of
-                # narrating the raw error JSON.
-                self.dialogue.put(
-                    Message(
-                        role="user",
-                        content=(
-                            "[The camera could not take a photo just now. In one "
-                            "short, warm sentence, gently let them know and suggest "
-                            "trying again in a moment.]"
-                        ),
-                    )
+                # Do not ask the model to invent a scene, and do not speak the
+                # device or upload error.
+                from core.utils.resident_speech import SAFE_CAMERA_UNAVAILABLE
+
+                self.tts.tts_one_sentence(
+                    self, ContentType.TEXT, content_detail=SAFE_CAMERA_UNAVAILABLE
                 )
+                self.dialogue.put(
+                    Message(role="assistant", content=SAFE_CAMERA_UNAVAILABLE)
+                )
+                return None
 
         # Define intent functions
         functions = None
@@ -1466,6 +1465,25 @@ class ConnectionHandler:
                 emotion_flag = False
 
             if content is not None and len(content) > 0:
+                from core.utils.resident_speech import looks_like_provider_error, safe_spoken_reply
+
+                if looks_like_provider_error(content) or looks_like_provider_error(
+                    "".join(response_message) + content
+                ):
+                    self.logger.bind(tag=TAG).warning(
+                        "blocked provider error text from spoken reply"
+                    )
+                    content = safe_spoken_reply(content)
+                    response_message = [content]
+                    self.tts.tts_text_queue.put(
+                        TTSMessageDTO(
+                            sentence_id=self.sentence_id,
+                            sentence_type=SentenceType.MIDDLE,
+                            content_type=ContentType.TEXT,
+                            content_detail=content,
+                        )
+                    )
+                    break
                 if not tool_call_flag:
                     # careconnect: stop after N COMPLETE sentences so the spoken
                     # reply stays short and is never cut mid-word (llama3.1
@@ -1549,7 +1567,9 @@ class ConnectionHandler:
 
         # 存储对话内容
         if len(response_message) > 0:
-            text_buff = "".join(response_message)
+            from core.utils.resident_speech import assistant_context_text
+
+            text_buff = assistant_context_text("".join(response_message))
             self.tts_MessageText = text_buff
             self.dialogue.put(Message(role="assistant", content=text_buff))
         if depth == 0:

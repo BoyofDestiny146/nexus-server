@@ -43,7 +43,18 @@ class Dialogue:
                 }
             )
         else:
-            dialogue.append({"role": m.role, "content": m.content})
+            content = m.content
+            if m.role == "assistant":
+                try:
+                    from core.utils.resident_speech import assistant_context_text
+
+                    content = assistant_context_text(content)
+                except Exception:
+                    content = (
+                        "I'm sorry, I'm having a little trouble with that right now. "
+                        "We can try again."
+                    )
+            dialogue.append({"role": m.role, "content": content})
 
     def get_llm_dialogue(self) -> List[Dict[str, str]]:
         # 直接调用get_llm_dialogue_with_memory，传入None作为memory_str

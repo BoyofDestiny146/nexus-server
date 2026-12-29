@@ -64,6 +64,15 @@ def strip_non_english_for_tts(text):
         logger.bind(tag=TAG).warning(
             f"TTS非英文字符已剥离: {text!r} -> {cleaned!r}"
         )
+    try:
+        from core.utils.resident_speech import looks_like_provider_error, safe_spoken_reply
+
+        if looks_like_provider_error(cleaned) or looks_like_provider_error(text):
+            logger.bind(tag=TAG).warning("TTS blocked provider error text from speech")
+            return safe_spoken_reply(cleaned or text)
+    except Exception:
+        logger.bind(tag=TAG).warning("TTS resident speech guard failed closed")
+        return "I'm sorry, I'm having a little trouble with that right now. We can try again."
     return cleaned
 
 

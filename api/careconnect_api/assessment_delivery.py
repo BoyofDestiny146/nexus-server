@@ -211,6 +211,8 @@ def assessment_eligible_for_delivery(row: AiMedicalAssessment | None) -> bool:
     """
     if row is None or row.id is None or not row.agent_id:
         return False
+    if str(getattr(row, "status", "") or "").strip().lower() in {"failed", "unavailable"}:
+        return False
     if not (row.risk_level or "").strip():
         return False
     if int(row.source_msg_count or 0) <= 0:

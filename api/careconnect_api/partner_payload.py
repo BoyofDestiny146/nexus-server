@@ -92,6 +92,10 @@ def serialize_client_assessment_payload(
     }
     if assessment is None:
         return payload
+    from .assessment_status import assessment_completed
+
+    if not assessment_completed(assessment):
+        return payload
 
     generated = assessment.generated_at
     for_date = assessment.for_date
@@ -123,7 +127,7 @@ def serialize_client_assessment_payload(
 async def _latest_assessment(
     db: AsyncSession, agent_id: str
 ) -> AiMedicalAssessment | None:
-    return (
+    rows = (
         await db.execute(
             select(AiMedicalAssessment)
             .where(AiMedicalAssessment.agent_id == agent_id)
@@ -131,9 +135,15 @@ async def _latest_assessment(
                 AiMedicalAssessment.for_date.desc(),
                 AiMedicalAssessment.id.desc(),
             )
-            .limit(1)
+            .limit(40)
         )
-    ).scalar_one_or_none()
+    ).scalars().all()
+    from .assessment_status import assessment_completed
+
+    for row in rows:
+        if assessment_completed(row):
+            return row
+    return None
 
 
 async def build_client_assessment_payload(

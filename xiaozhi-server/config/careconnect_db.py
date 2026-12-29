@@ -449,6 +449,39 @@ def fetch_session_persona(mac_address: str) -> Optional[dict]:
     return None
 
 
+def lookup_agent_language(mac_address: str) -> Optional[str]:
+    """Return the bound Agent language or lang_code. Never returns secrets."""
+    if not mac_address:
+        return None
+    candidates = _mac_lookup_candidates(mac_address)
+    if not candidates:
+        return None
+    sql = """
+        SELECT a.language, a.lang_code
+          FROM ai_device d
+          JOIN ai_agent a ON a.id = d.agent_id
+         WHERE d.mac_address = %s
+         LIMIT 1
+    """
+    try:
+        conn = _connect()
+        try:
+            with conn.cursor() as cur:
+                for cand in candidates:
+                    cur.execute(sql, (cand,))
+                    row = cur.fetchone()
+                    if not row:
+                        continue
+                    language = (row[0] or "").strip() if row[0] else ""
+                    lang_code = (row[1] or "").strip() if len(row) > 1 and row[1] else ""
+                    return language or lang_code or None
+        finally:
+            conn.close()
+    except Exception:
+        return None
+    return None
+
+
 def lookup_agent_persona(mac_address: str) -> Optional[dict]:
     """Return agent persona including optional ``bot_name`` command prefix.
 

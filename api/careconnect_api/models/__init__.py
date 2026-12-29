@@ -140,7 +140,8 @@ class AiMedicalAssessment(Base):
     )
     agent_id: Mapped[str] = mapped_column(String(32), index=True)
     for_date: Mapped[Date] = mapped_column(Date, index=True)
-    risk_level: Mapped[str] = mapped_column(String(16))  # low / moderate / elevated / urgent
+    risk_level: Mapped[str | None] = mapped_column(String(16), nullable=True)  # low / moderate / elevated / urgent
+    status: Mapped[str] = mapped_column(String(16), default="completed", server_default="completed")
     confidence: Mapped[float | None] = mapped_column(Numeric(4, 3))
     concerns_json: Mapped[str | None] = mapped_column(Text)  # JSON array of strings
     recommendations_json: Mapped[str | None] = mapped_column(Text)
