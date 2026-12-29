@@ -28,7 +28,11 @@ from .models import (
     CcPortalTestAssociation,
     CcVirtualAgentBinding,
 )
-from .portal_information_http import portal_information_url
+from .portal_information_http import (
+    portal_information_execute_enabled,
+    portal_information_secret,
+    portal_information_url,
+)
 
 SYNTHETIC_COMPANION_PREFIX = "Nx-SYNTH-"
 ASSOCIATION_MAX_TTL = timedelta(hours=24)
@@ -334,3 +338,82 @@ async def resolve_portal_mapping(
         ),
         None,
     )
+
+
+def _library_has_portal_request(items: list[dict[str, Any]]) -> bool:
+    for item in items:
+        for action in item.get("actions") or []:
+            if isinstance(action, dict) and action.get("type") == "portal_information_request":
+                return True
+    return False
+
+
+async def portal_configuration_view(db: AsyncSession, agent_id: str) -> dict[str, Any]:
+    """Administrator view of persistent Portal information configuration.
+
+    Normal operation uses the verified resident association. Temporary
+    synthetic associations are reported separately and are never copied
+    onto the resident map. The secret value is never returned.
+    """
+    agent = await db.get(AiAgent, agent_id)
+    if agent is None:
+        raise APIException(404, "agent not found")
+
+    auth = authorization_view(agent_id, await get_authorization_row(db, agent_id))
+    mapped = await mapping_for_agent(db, agent_id)
+    verified = None
+    mapping_reason = None
+    if mapped is None:
+        mapping_reason = "mapping_unverified"
+    else:
+        verified = {
+            "companionId": mapped.companion_id,
+            "accountId": mapped.account_id,
+            "clientId": mapped.client_id,
+            "source": "resident_map",
+            "verifiedAt": mapped.verified_at.isoformat() if getattr(mapped, "verified_at", None) else None,
+        }
+
+    temporary = association_view(await get_test_association(db, agent_id))
+    from .command_trigger_library import agent_trigger_section
+
+    section = await agent_trigger_section(db, agent_id)
+    assigned_portal = []
+    for row in section.get("assigned") or []:
+        triggers = row.get("triggers") or []
+        if _library_has_portal_request(triggers):
+            assigned_portal.append(
+                {
+                    "libraryId": row["libraryId"],
+                    "name": row["name"],
+                    "enabled": bool(row.get("enabled")),
+                    "pendingReview": bool(row.get("pendingReview")),
+                    "triggerCount": len(triggers),
+                }
+            )
+
+    global_enabled = portal_information_execute_enabled()
+    url = portal_information_url()
+    secret_configured = bool(portal_information_secret())
+    individual_enabled = bool(auth["enabled"])
+    mapped_ok = verified is not None
+    return {
+        "agentId": agent_id,
+        "authorization": auth,
+        "verifiedAssociation": verified,
+        "mappingReason": mapping_reason,
+        "temporaryAssociation": temporary,
+        "normalOperationSource": "resident_map",
+        "assignedPortalLibraries": assigned_portal,
+        "integration": {
+            "globalExecuteEnabled": global_enabled,
+            "individualAuthorizationEnabled": individual_enabled,
+            "urlConfigured": bool(url),
+            "portalInformationUrl": url or None,
+            "secretConfigured": secret_configured,
+            "stagingUrl": portal_url_is_staging(url),
+            "livePostReady": bool(
+                global_enabled and individual_enabled and mapped_ok and secret_configured and url
+            ),
+        },
+    }

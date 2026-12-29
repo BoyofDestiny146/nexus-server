@@ -16,6 +16,7 @@ from ..portal_authorization import (
     create_test_association,
     get_authorization_row,
     get_test_association,
+    portal_configuration_view,
     remove_test_association,
     set_portal_execute_authorization,
 )
@@ -38,6 +39,15 @@ class AssociationIn(BaseModel):
     designatedDeviceMac: str | None = Field(default=None, max_length=50)
     authorized: bool
     expiresAt: datetime | None = None
+
+
+@router.get("/agent/{agent_id}/portal-configuration", response_model=None)
+async def get_portal_configuration(
+    agent_id: str,
+    db: AsyncSession = Depends(get_db),
+    _root: CurrentUser = Depends(require_root),
+):
+    return await portal_configuration_view(db, agent_id)
 
 
 @router.get("/agent/{agent_id}/portal-authorization", response_model=None)

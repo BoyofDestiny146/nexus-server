@@ -434,3 +434,100 @@ async def test_normal_betty_conversation_intact(
     assert hit["handled"] is True
     rows = (await db_session.execute(select(CcPortalInformationRequest))).scalars().all()
     assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_portal_configuration_persists_and_uses_verified_map(
+    client: AsyncClient, admin_token: str
+):
+    library_id = await _assign_info_library(client, admin_token, SOLID)
+    before = await client.get(f"/api/agent/{SOLID}/portal-configuration", headers=_auth(admin_token))
+    assert before.json()["code"] == 0, before.json()
+    payload = before.json()["data"]
+    assert payload["authorization"]["enabled"] is False
+    assert payload["verifiedAssociation"]["companionId"] == MAC
+    assert payload["verifiedAssociation"]["accountId"] == ACCOUNT_A
+    assert payload["verifiedAssociation"]["clientId"] == CLIENT_A
+    assert payload["verifiedAssociation"]["source"] == "resident_map"
+    assert payload["temporaryAssociation"] is None
+    assert payload["normalOperationSource"] == "resident_map"
+    assert payload["integration"]["globalExecuteEnabled"] is False
+    assert payload["integration"]["livePostReady"] is False
+    assert isinstance(payload["integration"]["secretConfigured"], bool)
+    assert "portalInformationSecret" not in payload
+    assert "secret" not in payload["integration"]
+    assert payload["assignedPortalLibraries"][0]["libraryId"] == library_id
+
+    await _authorize(client, admin_token, SOLID, True)
+    authorized = await client.get(f"/api/agent/{SOLID}/portal-configuration", headers=_auth(admin_token))
+    assert authorized.json()["data"]["authorization"]["enabled"] is True
+    reread = await client.get(f"/api/agent/{SOLID}/portal-configuration", headers=_auth(admin_token))
+    assert reread.json()["data"]["authorization"]["enabled"] is True
+
+    await _authorize(client, admin_token, SOLID, False)
+    revoked = await client.get(f"/api/agent/{SOLID}/portal-configuration", headers=_auth(admin_token))
+    assert revoked.json()["data"]["authorization"]["enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_portal_configuration_isolates_residents_and_virtual_binding(
+    client: AsyncClient, admin_token: str
+):
+    henry = await client.get(f"/api/agent/{SOLID}/portal-configuration", headers=_auth(admin_token))
+    other = await client.get(f"/api/agent/{SOLID_B}/portal-configuration", headers=_auth(admin_token))
+    virtual = await client.get(f"/api/agent/{VIRTUAL}/portal-configuration", headers=_auth(admin_token))
+    portal_us = await client.get(f"/api/agent/{OTHER}/portal-configuration", headers=_auth(admin_token))
+    assert henry.json()["data"]["verifiedAssociation"]["accountId"] == ACCOUNT_A
+    assert other.json()["data"]["verifiedAssociation"]["accountId"] == ACCOUNT_B
+    assert other.json()["data"]["verifiedAssociation"]["companionId"] == MAC_B
+    assert virtual.json()["data"]["verifiedAssociation"]["companionId"] == MAC
+    assert virtual.json()["data"]["verifiedAssociation"]["accountId"] == ACCOUNT_A
+    assert portal_us.json()["data"]["verifiedAssociation"]["companionId"] == SYNTH_COMPANION
+    assert henry.json()["data"]["verifiedAssociation"]["companionId"] != SYNTH_COMPANION
+
+
+@pytest.mark.asyncio
+async def test_non_root_cannot_read_or_change_portal_configuration(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    from careconnect_api.auth import ROLE_ADMIN
+
+    db_session.add(SysUser(id=2, username="scoped", password=hash_password("unused"), super_admin=ROLE_ADMIN, status=1))
+    await db_session.commit()
+    token, _expire = issue_token(2, "scoped", ROLE_ADMIN)
+    denied = await client.get(f"/api/agent/{SOLID}/portal-configuration", headers=_auth(token))
+    assert denied.json()["code"] in {401, 403}
+    changed = await client.put(
+        f"/api/agent/{SOLID}/portal-authorization",
+        json={"enabled": True},
+        headers=_auth(token),
+    )
+    assert changed.json()["code"] in {401, 403}
+    still = await client.get(f"/api/agent/{SOLID}/portal-authorization", headers=_auth(admin_token))
+    assert still.json()["data"]["enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_assigned_portal_trigger_can_be_disabled_for_one_agent(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    library_id = await _assign_info_library(client, admin_token, SOLID)
+    section = await client.get(f"/api/agent/{SOLID}/triggers", headers=_auth(admin_token))
+    assigned = section.json()["data"]["assigned"][0]
+    item_id = assigned["triggers"][0]["id"]
+    disabled = await client.put(
+        f"/api/agent/{SOLID}/triggers/libraries/{library_id}/items/{item_id}",
+        json={"enabled": False},
+        headers=_auth(admin_token),
+    )
+    assert disabled.json()["code"] == 0, disabled.json()
+    reread = await client.get(f"/api/agent/{SOLID}/triggers", headers=_auth(admin_token))
+    assert reread.json()["data"]["assigned"][0]["triggers"][0]["enabled"] is False
+    hit = await evaluate_conversation_turn(
+        db_session,
+        utterance="What is my heart rate?",
+        agent_id=SOLID,
+        session_id="s-disabled-item",
+        device_mac=MAC,
+    )
+    assert hit.get("handled") is not True or hit.get("portalInformation") in (None, {})

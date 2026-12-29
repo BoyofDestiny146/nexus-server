@@ -450,11 +450,20 @@ function LibraryView() {
                     <li key={item.id} className="px-5 py-3 flex items-center justify-between gap-3">
                       <button type="button" className="text-left" onClick={() => openEdit(item)}>
                         <div className="text-slate-deep">{item.name}</div>
-                        <div className="text-[12px] text-slate-muted">{item.phrases.join(" · ")} · {careLibrary ? "Care & Wellness" : (item.zoneName || item.commandName)}</div>
+                        <div className="text-[12px] text-slate-muted">{item.phrases.join(" · ")} · {careLibrary ? "Care & Wellness" : (item.zoneName || item.commandName)} · {item.enabled ? "Enabled" : "Disabled"}</div>
                       </button>
-                      <button type="button" className="btn-ghost" onClick={() => void apiDelete(`/trigger-libraries/${id}/triggers/${item.id}`).then(reload)} aria-label={`Delete ${item.name}`}>
-                        <Trash2 size={14} />
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          className="btn-ghost text-[12px]"
+                          onClick={() => void apiPut(`/trigger-libraries/${id}/triggers/${item.id}`, { enabled: !item.enabled }).then(reload)}
+                        >
+                          {item.enabled ? "Disable" : "Enable"}
+                        </button>
+                        <button type="button" className="btn-ghost" onClick={() => void apiDelete(`/trigger-libraries/${id}/triggers/${item.id}`).then(reload)} aria-label={`Delete ${item.name}`}>
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -567,6 +576,10 @@ function LibraryView() {
           {careLibrary && (
             <input className="input" placeholder="Optional spoken response" value={form.spokenResponse} onChange={(e) => setForm({ ...form, spokenResponse: e.target.value })} />
           )}
+          <label className="flex items-center gap-2 text-[13px]">
+            <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
+            Enabled
+          </label>
           <div className="flex justify-end gap-2">
             <button type="button" className="btn-secondary" onClick={() => setEditorOpen(false)}>Cancel</button>
             <button type="button" className="btn-primary" onClick={() => void save()}>Save</button>
