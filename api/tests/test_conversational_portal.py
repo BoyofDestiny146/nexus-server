@@ -30,7 +30,10 @@ from careconnect_api.portal_information_request import (
     bridgingcare_request_payload,
     validate_portal_response,
 )
-from careconnect_api.portal_information_speech import conversational_speech_from_validated_response
+from careconnect_api.portal_information_speech import (
+    conversational_speech_from_validated_response,
+    speech_from_validated_response,
+)
 from careconnect_api.resident_speech import SAFE_PROVIDER_FAILURE
 
 SOLID = "795e977e58784702a3b7e309889fbc61"
@@ -41,6 +44,12 @@ CLIENT_A = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 OXYGEN_QUESTION = "What is my latest blood oxygen?"
 WEEK_QUESTION = "How has my blood oxygen changed over the last week?"
 EXPLAIN_QUESTION = "Can you explain my heart rate and oxygen together this week?"
+CAREGIVER_QUESTION = "Who are my assigned caregivers?"
+MISSING_QUESTION = "What is my latest calories reading?"
+CONVERSATIONAL_CAREGIVER_SPEECH = "Assigned caregivers: Alex Rivera."
+AI_INTERPRETATION_SPEECH = (
+    "Your latest recorded heart rate is 72 beats per minute and blood oxygen is 97 percent."
+)
 CONVERSATIONAL_OXYGEN_SPEECH = (
     "Of course. Your most recent blood oxygen reading was 97 percent, recorded December 28 at 3:30 PM UTC."
 )
@@ -654,4 +663,204 @@ async def test_conversational_multiple_phrases_send_one_request(
     )
     assert first["spokenResponse"] == CONVERSATIONAL_OXYGEN_SPEECH
     assert calls["count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_conversational_caregiver_question(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    captured: dict[str, object] = {}
+
+    async def _capture(payload):
+        captured.update(payload)
+        from careconnect_api.portal_information_mock import mock_portal_information
+
+        return await mock_portal_information(payload)
+
+    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _capture)
+    await _assign_library(
+        client,
+        admin_token,
+        SOLID,
+        name="Assigned caregivers conversational",
+        phrase=CAREGIVER_QUESTION,
+        request_mode="conversational",
+        information_type="caregiver_assignment",
+    )
+    hit = await evaluate_conversation_turn(
+        db_session,
+        utterance=CAREGIVER_QUESTION,
+        agent_id=SOLID,
+        session_id="sess-caregiver-conv",
+        device_mac=MAC,
+    )
+    assert captured["requestMode"] == "conversational"
+    assert captured["question"] == CAREGIVER_QUESTION
+    assert captured["informationType"] == "caregiver_assignment"
+    assert hit["spokenResponse"] == CONVERSATIONAL_CAREGIVER_SPEECH
+
+
+def test_structured_spoken_limit_is_500():
+    context = {
+        "requestId": "pir-struct-limit",
+        "correlationId": "corr-struct-limit",
+        "accountId": ACCOUNT_A,
+        "clientId": CLIENT_A,
+        "informationType": "latest_sensor_measurement",
+        "metric": "heartRate",
+        "expiration": (datetime.now(timezone.utc) + timedelta(seconds=20)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "requestMode": "structured",
+    }
+    body = {
+        "requestId": "pir-struct-limit",
+        "correlationId": "corr-struct-limit",
+        "accountId": ACCOUNT_A,
+        "clientId": CLIENT_A,
+        "informationType": "latest_sensor_measurement",
+        "status": "ok",
+        "generatedAt": datetime.now(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "spoken": "x" * 500,
+        "facts": {
+            "metric": "heartRate",
+            "value": 72,
+            "unit": "bpm",
+            "recordedAt": "2026-12-28T15:30:00Z",
+        },
+        "error": None,
+    }
+    valid, reason = validate_portal_response(body, context)
+    assert reason is None
+    assert valid is not None
+    too_long = dict(body)
+    too_long["spoken"] = "x" * 501
+    rejected, too_long_reason = validate_portal_response(too_long, context)
+    assert rejected is None
+    assert too_long_reason == "spoken_too_long"
+    spoken, speech_error = speech_from_validated_response(
+        {
+            "informationType": "latest_sensor_measurement",
+            "facts": {
+                "metric": "heartRate",
+                "value": 72,
+                "unit": "bpm",
+                "recordedAt": "2026-12-28T15:30:00Z",
+            },
+        },
+        metric="heartRate",
+        now=datetime(2026, 12, 28, 16, 0, tzinfo=timezone.utc),
+    )
+    assert speech_error is None
+    assert spoken is not None
+    assert len(spoken) <= 500
+
+
+@pytest.mark.asyncio
+async def test_conversational_ai_interpretation_response(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    async def _interpret(payload):
+        from careconnect_api.portal_information_mock import build_success_response
+
+        body = build_success_response(
+            payload,
+            {
+                "requestMode": "conversational",
+                "answerKind": "ai_interpretation",
+                "interpretedIntent": "explanation",
+                "aiInvoked": True,
+                "aiUsed": True,
+                "aiStatus": "completed",
+                "measurements": [
+                    {"metric": "heartRate", "value": 72, "registeredDeviceId": "SYNTH-JSTYLE-1"},
+                    {"metric": "spo2", "value": 97, "registeredDeviceId": "SYNTH-JSTYLE-1"},
+                ],
+            },
+        )
+        body["spoken"] = AI_INTERPRETATION_SPEECH
+        return 200, body, None
+
+    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _interpret)
+    await _assign_library(
+        client,
+        admin_token,
+        SOLID,
+        name="AI interpretation",
+        phrase=EXPLAIN_QUESTION,
+        request_mode="conversational",
+    )
+    hit = await evaluate_conversation_turn(
+        db_session,
+        utterance=EXPLAIN_QUESTION,
+        agent_id=SOLID,
+        session_id="sess-ai-interpret",
+        device_mac=MAC,
+    )
+    assert hit["spokenResponse"] == AI_INTERPRETATION_SPEECH
+    row = (await db_session.execute(select(CcPortalInformationRequest))).scalars().first()
+    stored = json.loads(row.response_json or "{}")
+    assert stored.get("facts", {}).get("answerKind") == "ai_interpretation"
+    assert stored.get("facts", {}).get("aiUsed") is True
+    assert stored.get("facts", {}).get("aiStatus") == "completed"
+
+
+@pytest.mark.asyncio
+async def test_conversational_missing_data_response(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    await _assign_library(
+        client,
+        admin_token,
+        SOLID,
+        name="Missing calories",
+        phrase=MISSING_QUESTION,
+        request_mode="conversational",
+    )
+    hit = await evaluate_conversation_turn(
+        db_session,
+        utterance=MISSING_QUESTION,
+        agent_id=SOLID,
+        session_id="sess-missing",
+        device_mac=MAC,
+    )
+    assert hit["portalInformation"]["reason"] == "unavailable"
+    assert hit["spokenResponse"] == "The portal information is unavailable right now."
+    assert "340" not in (hit["spokenResponse"] or "")
+
+
+@pytest.mark.asyncio
+async def test_conversational_response_correlation_and_invalid_rejection(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    await _assign_library(
+        client,
+        admin_token,
+        SOLID,
+        name="Correlation oxygen",
+        phrase=OXYGEN_QUESTION,
+        request_mode="conversational",
+    )
+    set_mock_mode("bad_correlation")
+    mismatched = await evaluate_conversation_turn(
+        db_session,
+        utterance=OXYGEN_QUESTION,
+        agent_id=SOLID,
+        session_id="sess-corr",
+        device_mac=MAC,
+    )
+    assert mismatched["portalInformation"]["reason"] == "correlation_mismatch"
+    assert mismatched["spokenResponse"] == "The portal information is unavailable right now."
+    assert CONVERSATIONAL_OXYGEN_SPEECH not in (mismatched["spokenResponse"] or "")
+
+    reset_mock()
+    _LAST_FIRE.clear()
+    set_mock_mode("invalid_json")
+    invalid = await evaluate_conversation_turn(
+        db_session,
+        utterance=OXYGEN_QUESTION,
+        agent_id=SOLID,
+        session_id="sess-invalid-conv",
+        device_mac=MAC,
+    )
+    assert invalid["portalInformation"]["reason"] == "invalid_json"
+    assert invalid["spokenResponse"] == "The portal information is unavailable right now."
 

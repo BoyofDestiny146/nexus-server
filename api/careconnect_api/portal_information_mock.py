@@ -591,6 +591,8 @@ def _mock_conversational(request: dict[str, Any]) -> tuple[int | None, Any, str 
         body = build_success_response(request, facts)
         body["spoken"] = "Of course. Your most recent blood oxygen reading was 97 percent, recorded December 28 at 3:30 PM UTC."
         return 200, body, None
+    if "calorie" in lowered:
+        return 200, _unavailable(request), None
     selected = _select_metric_fact(catalog, request)
     if not selected:
         return 200, _unavailable(request), None
