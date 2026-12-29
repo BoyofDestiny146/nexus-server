@@ -148,6 +148,15 @@ async def _assign_info_library(client: AsyncClient, token: str, agent_id: str) -
     return library_id
 
 
+async def _enable_admin_global(client: AsyncClient, token: str) -> None:
+    updated = await client.put(
+        "/api/settings/bridgingcare-portal-execution",
+        json={"enabled": True},
+        headers=_auth(token),
+    )
+    assert updated.json()["code"] == 0, updated.json()
+
+
 async def _authorize(client: AsyncClient, token: str, agent_id: str, enabled: bool = True) -> None:
     updated = await client.put(
         f"/api/agent/{agent_id}/portal-authorization",
@@ -237,6 +246,7 @@ async def test_individual_off_blocks_when_global_on(
 
     monkeypatch.setenv("BRIDGINGCARE_PORTAL_INFORMATION_EXECUTE_ENABLED", "true")
     monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _no_post)
+    await _enable_admin_global(client, admin_token)
     await _assign_info_library(client, admin_token, SOLID)
     hit = await evaluate_conversation_turn(
         db_session, utterance="What is my heart rate?", agent_id=SOLID, session_id="s-ind-off", device_mac=MAC
@@ -258,6 +268,7 @@ async def test_authorized_agent_can_execute_live(
 
     monkeypatch.setenv("BRIDGINGCARE_PORTAL_INFORMATION_EXECUTE_ENABLED", "true")
     monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _post)
+    await _enable_admin_global(client, admin_token)
     await _assign_info_library(client, admin_token, SOLID)
     await _authorize(client, admin_token, SOLID, True)
     hit = await evaluate_conversation_turn(
@@ -281,6 +292,7 @@ async def test_unauthorized_agent_cannot_execute_live(
 
     monkeypatch.setenv("BRIDGINGCARE_PORTAL_INFORMATION_EXECUTE_ENABLED", "true")
     monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _no_post)
+    await _enable_admin_global(client, admin_token)
     await _assign_info_library(client, admin_token, SOLID)
     await _assign_info_library(client, admin_token, SOLID_B)
     await _authorize(client, admin_token, SOLID, True)
@@ -375,6 +387,7 @@ async def test_virtual_and_solid_authorization_compatibility(
 
     monkeypatch.setenv("BRIDGINGCARE_PORTAL_INFORMATION_EXECUTE_ENABLED", "true")
     monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _post)
+    await _enable_admin_global(client, admin_token)
     await _assign_info_library(client, admin_token, SOLID)
     await _assign_info_library(client, admin_token, VIRTUAL)
     await _authorize(client, admin_token, SOLID, True)

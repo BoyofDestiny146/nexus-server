@@ -19,7 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .conversation_triggers import authorized_resident_id, resolve_agent_type
 from .models import AiAgent, CcPortalInformationRequest
 from .portal_authorization import portal_execute_authorized, resolve_portal_mapping
-from .portal_information_http import portal_information_execute_enabled, post_portal_information
+from .portal_execution_setting import portal_execution_runtime_enabled
+from .portal_information_http import post_portal_information
 from .portal_information_metrics import (
     COMPANION_ID_MAX,
     REQUEST_ID_MAX,
@@ -374,7 +375,7 @@ async def execute_portal_information_request(
         correlation_id=correlation_id,
         device_mac=device_mac,
     )
-    global_enabled = portal_information_execute_enabled()
+    global_enabled = await portal_execution_runtime_enabled(db)
     individual_enabled = await portal_execute_authorized(db, agent_id)
     adapter = "http" if global_enabled and individual_enabled else "mock"
     if global_enabled and not individual_enabled:
@@ -415,7 +416,13 @@ async def execute_portal_information_request(
 
     payload = bridgingcare_request_payload(context)
     if adapter == "http":
-        http_status, raw_body, error = await post_portal_information(payload)
+        # Re-read immediately before POST. A disable blocks new live requests.
+        # A POST already sent is allowed to finish.
+        if not await portal_execution_runtime_enabled(db):
+            adapter = "mock"
+            http_status, raw_body, error = await mock_portal_information(payload)
+        else:
+            http_status, raw_body, error = await post_portal_information(payload)
     else:
         # Mock adapter only. Never POST to a live Portal endpoint.
         http_status, raw_body, error = await mock_portal_information(payload)

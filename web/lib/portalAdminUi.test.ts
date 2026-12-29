@@ -23,6 +23,20 @@ test("Virtual and Solid Agent control panels include persistent Portal configura
   assert.match(panel, /Temporary synthetic associations are not saved as resident maps/);
 });
 
+test("Settings includes BridgingCare Integration global Portal execution controls", () => {
+  const settings = readFileSync(join(here, "../app/settings/page.tsx"), "utf8");
+  const panel = readFileSync(join(here, "../components/BridgingCareIntegrationSettings.tsx"), "utf8");
+  assert.match(settings, /BridgingCareIntegrationSettings/);
+  assert.match(panel, /BridgingCare Integration/);
+  assert.match(panel, /Turn Portal Information Execution On/);
+  assert.match(panel, /Turn Portal Information Execution Off/);
+  assert.match(panel, /API credential/);
+  assert.match(panel, /Authorized Agents/);
+  assert.match(panel, /Last modified/);
+  assert.match(panel, /Administrator/);
+  assert.doesNotMatch(panel, /NEXUS_PORTAL_INFORMATION_SECRET/);
+});
+
 test("Agent trigger panel can enable or disable assigned libraries and individual triggers", () => {
   const panel = readFileSync(join(here, "../components/AgentTriggersPanel.tsx"), "utf8");
   const library = readFileSync(join(here, "../app/triggers/[id]/TriggerLibraryClient.tsx"), "utf8");

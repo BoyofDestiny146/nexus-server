@@ -1237,3 +1237,45 @@ class CcPortalTestAssociation(Base):
     updated_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
+class CcPortalExecutionSetting(Base):
+    """Administrator setting for global Portal information execution.
+
+    Default is disabled. Missing or invalid rows fail closed. Live POST also
+    requires the deployment environment interlock.
+    """
+
+    __tablename__ = "cc_portal_execution_setting"
+    __table_args__ = (
+        UniqueConstraint("setting_key", name="uq_cc_portal_execution_setting_key"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    setting_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    enabled: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    updated_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    updated_by_username: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class CcPortalExecutionAudit(Base):
+    """Enable and disable audit for global Portal execution. No credentials."""
+
+    __tablename__ = "cc_portal_execution_audit"
+    __table_args__ = (
+        Index("idx_cc_portal_execution_audit_created", "created_at"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    enabled: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    changed_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    changed_by_username: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+
+
+

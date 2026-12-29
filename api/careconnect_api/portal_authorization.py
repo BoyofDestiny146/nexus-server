@@ -1,8 +1,9 @@
 """Per-Agent Portal execution authorization and temporary synthetic association.
 
-The global execute switch remains the master safety control. Live POST also
-requires an explicit per-Agent authorization. Trigger Library bind or copy
-never grants that authorization.
+The global execute switch remains the master safety control. Runtime live
+execution is ON only when the deployment interlock and the administrator
+setting are both true. Live POST also requires an explicit per-Agent
+authorization. Trigger Library bind or copy never grants that authorization.
 
 A temporary synthetic association does not overwrite the resident companion
 map. If the association is present and invalid, Portal requests fail closed
@@ -28,8 +29,8 @@ from .models import (
     CcPortalTestAssociation,
     CcVirtualAgentBinding,
 )
+from .portal_execution_setting import portal_execution_runtime_enabled
 from .portal_information_http import (
-    portal_information_execute_enabled,
     portal_information_secret,
     portal_information_url,
 )
@@ -392,7 +393,7 @@ async def portal_configuration_view(db: AsyncSession, agent_id: str) -> dict[str
                 }
             )
 
-    global_enabled = portal_information_execute_enabled()
+    global_enabled = await portal_execution_runtime_enabled(db)
     url = portal_information_url()
     secret_configured = bool(portal_information_secret())
     individual_enabled = bool(auth["enabled"])
