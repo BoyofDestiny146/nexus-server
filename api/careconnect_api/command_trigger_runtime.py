@@ -156,7 +156,22 @@ async def _notify(
     action: dict[str, Any],
     assessment: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    severity = str((assessment or {}).get("riskLevel") or action.get("severity") or "elevated")
+    if assessment is not None and str(assessment.get("status") or "") != "completed":
+        return {
+            "status": "skipped",
+            "reason": "assessment_failed",
+            "deliveryConfirmed": False,
+            "severity": None,
+        }
+    risk = (assessment or {}).get("riskLevel")
+    if assessment is not None and not risk:
+        return {
+            "status": "skipped",
+            "reason": "assessment_failed",
+            "deliveryConfirmed": False,
+            "severity": None,
+        }
+    severity = str(risk or action.get("severity") or "elevated")
     message = str(action.get("message") or "")[:240]
     # Delivery stays simulated or unavailable. This function never POSTs.
     if not notification_endpoint_available():
@@ -237,6 +252,7 @@ async def run_trigger_actions(
     session_id: str | None = None,
     agent_type: str | None = None,
     session_connected: bool = True,
+    speaking_mac: str | None = None,
 ) -> dict[str, Any]:
     actions = load_actions(trigger.get("actionsJson"), trigger)
     if trigger.get("actions"):
@@ -366,7 +382,7 @@ async def run_trigger_actions(
                 metric=action.get("metric"),
                 sensor_type=action.get("sensorType"),
                 registered_device_id=action.get("registeredDeviceId") or action.get("deviceId"),
-                device_mac=mac,
+                device_mac=speaking_mac,
                 request_mode=action.get("requestMode"),
                 question=utterance,
                 include_latest=action.get("includeLatest") if "includeLatest" in action else None,

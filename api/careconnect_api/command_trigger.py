@@ -537,6 +537,7 @@ async def evaluate_utterance(
     from .command_trigger_library import effective_triggers_for_agent, resolve_execution_mac
     from .trigger_conflict import resolve_calendar_information_conflict
 
+    speaking_mac = normalize_mac(device_mac) if device_mac else None
     mac = await resolve_execution_mac(db, agent_id, device_mac)
     # Isolation: only this agent's assigned, copied, and own triggers.
     scoped = await effective_triggers_for_agent(db, agent_id)
@@ -663,6 +664,7 @@ async def evaluate_utterance(
             session_id=session_id,
             agent_type=agent_type,
             session_connected=session_connected,
+            speaking_mac=speaking_mac,
         )
     except (RevelRestError, ValueError) as exc:
         ran = {
@@ -690,8 +692,24 @@ async def evaluate_utterance(
         if portal_dup:
             from .portal_information_request import replay_or_suppress_duplicate
 
+            portal_result = next(
+                (
+                    item.get("result")
+                    for item in (ran.get("actions") or [])
+                    if str(item.get("type")) == "portal_information_request"
+                ),
+                None,
+            )
+            request_id = None
+            if isinstance(portal_result, dict):
+                context = portal_result.get("context") if isinstance(portal_result.get("context"), dict) else {}
+                request_id = context.get("requestId") or portal_result.get("requestId")
             replay = await replay_or_suppress_duplicate(
-                db, agent_id=agent_id, session_id=session_id, prior_spoken=None
+                db,
+                agent_id=agent_id,
+                session_id=session_id,
+                prior_spoken=None,
+                request_id=request_id,
             )
             await db.commit()
             base["spokenResponse"] = replay.get("message") or ""

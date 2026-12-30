@@ -105,6 +105,10 @@ class FakeConn:
         self.cc_open_speech = False
         self.cc_speech_generation = 0
         self.cc_portal_speech_generation = None
+        self.cc_speech_session_id = self.session_id
+        self.cc_cancelled_generation = None
+        self.cc_open_speech_generation = None
+        self.cc_chat_generation = None
         self.protocol: list[tuple] = []
         self.spoken_now: list[str] = []
         self.device_state = "listening"
@@ -143,8 +147,12 @@ class FakeConn:
                     self.listen_starts += 1
                     self.protocol.append(("listen_start", None))
 
-    def _cc_speak_now(self, text: str, log_turn: bool = True) -> None:
+    def _cc_speak_now(self, text: str, log_turn: bool = True, generation: int | None = None) -> None:
         if not text:
+            return
+        if generation is not None and int(getattr(self, "cc_speech_generation", 0) or 0) != int(generation):
+            return
+        if self.client_abort or self.stop_event.is_set():
             return
         self.spoken_now.append(text)
         self.llm_finish_task = False
@@ -159,9 +167,12 @@ class FakeConn:
         self.llm_finish_task = True
         self.apply_protocol_from_queue()
 
-    def _cc_begin_open_speech(self) -> bool:
+    def _cc_begin_open_speech(self, generation: int | None = None) -> bool:
+        if generation is not None and int(getattr(self, "cc_speech_generation", 0) or 0) != int(generation):
+            return False
         if self.client_abort or self.stop_event.is_set():
             return False
+        self.cc_open_speech_generation = generation
         self.llm_finish_task = False
         self.sentence_id = "open"
         self.cc_open_speech = True
@@ -170,13 +181,18 @@ class FakeConn:
         )
         return True
 
-    def _cc_speak_open_segment(self, text: str, log_turn: bool = True) -> None:
+    def _cc_speak_open_segment(self, text: str, log_turn: bool = True, generation: int | None = None) -> None:
+        if generation is not None and int(getattr(self, "cc_speech_generation", 0) or 0) != int(generation):
+            return
         if not text or not self.cc_open_speech or self.client_abort or self.stop_event.is_set():
             return
         self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
         self.apply_protocol_from_queue()
 
-    def _cc_finish_open_speech(self) -> None:
+    def _cc_finish_open_speech(self, generation: int | None = None) -> None:
+        open_generation = getattr(self, "cc_open_speech_generation", None)
+        if generation is not None and open_generation is not None and int(generation) != int(open_generation):
+            return
         if not self.cc_open_speech:
             return
         if self.client_abort or self.stop_event.is_set():

@@ -90,6 +90,21 @@ async def mapping_for_agent(db: AsyncSession, agent_id: str):
     return await resolve_verified_mapping(db, binding.client_id)
 
 
+async def portal_mapping_for_agent(db: AsyncSession, agent_id: str, *, refresh: bool = False):
+    from .bridgingcare_mapping import resolve_verified_portal_mapping
+
+    mapped = await resolve_verified_portal_mapping(db, agent_id, refresh=refresh)
+    if mapped is not None:
+        return mapped
+    binding_stmt = select(CcVirtualAgentBinding).where(CcVirtualAgentBinding.virtual_agent_id == agent_id)
+    if refresh:
+        binding_stmt = binding_stmt.execution_options(populate_existing=True)
+    binding = (await db.execute(binding_stmt)).scalars().first()
+    if binding is None:
+        return None
+    return await resolve_verified_portal_mapping(db, binding.client_id, refresh=refresh)
+
+
 def escalation_payload(
     *,
     event_id: str,

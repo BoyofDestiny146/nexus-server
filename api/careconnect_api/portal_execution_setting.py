@@ -59,6 +59,61 @@ async def portal_execution_runtime_enabled(db: AsyncSession) -> bool:
     return environment_interlock_enabled() and await administrator_execution_enabled(db)
 
 
+def _async_bind(db: AsyncSession):
+    bind = getattr(db, "bind", None)
+    if bind is not None and hasattr(bind, "sync_engine"):
+        return bind
+    bind = db.get_bind()
+    if hasattr(bind, "sync_engine"):
+        return bind
+    return None
+
+
+def fresh_session_bind(db: AsyncSession):
+    """Return an AsyncEngine that can open a second connection.
+
+    SQLite StaticPool shares one connection. A nested session on that pool
+    commits or rolls back the caller's transaction. Production MariaDB uses a
+    pool of connections, so a separate session is the REPEATABLE READ recheck.
+    """
+    bind = _async_bind(db)
+    if bind is None:
+        return None
+    pool = getattr(bind, "pool", None)
+    if pool is None:
+        pool = getattr(getattr(bind, "sync_engine", None), "pool", None)
+    if pool is not None and pool.__class__.__name__ == "StaticPool":
+        return None
+    return bind
+
+
+async def fresh_administrator_execution_enabled(db: AsyncSession) -> bool:
+    """Committed read of the administrator setting.
+
+    expire_on_commit=False and REPEATABLE READ can hide a concurrent disable
+    from the request session. A separate session sees the latest committed row.
+    """
+    bind = fresh_session_bind(db)
+    if bind is None:
+        row = (
+            await db.execute(
+                select(CcPortalExecutionSetting)
+                .where(CcPortalExecutionSetting.setting_key == SETTING_KEY)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        return _row_enabled(row)
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    factory = async_sessionmaker(bind, expire_on_commit=True, class_=AsyncSession)
+    async with factory() as fresh:
+        return await administrator_execution_enabled(fresh)
+
+
+async def fresh_portal_execution_runtime_enabled(db: AsyncSession) -> bool:
+    return environment_interlock_enabled() and await fresh_administrator_execution_enabled(db)
+
+
 async def set_administrator_execution(
     db: AsyncSession,
     *,

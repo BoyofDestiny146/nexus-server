@@ -18,8 +18,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .bridgingcare_events import mapping_for_agent
-from .bridgingcare_mapping import is_stored_companion_id, is_uuid, resolve_verified_mapping
+from .bridgingcare_events import portal_mapping_for_agent
+from .bridgingcare_mapping import canonical_uuid, is_stored_companion_id, is_uuid
 from .envelope import APIException
 from .models import (
     AiAgent,
@@ -69,13 +69,45 @@ def portal_url_is_staging(url: str | None = None) -> bool:
     return any(marker in dest for marker in STAGING_MARKERS)
 
 
-async def portal_execute_authorized(db: AsyncSession, agent_id: str) -> bool:
-    row = (
-        await db.execute(
-            select(CcAgentPortalAuthorization).where(CcAgentPortalAuthorization.agent_id == agent_id)
-        )
-    ).scalar_one_or_none()
+async def portal_execute_authorized(
+    db: AsyncSession, agent_id: str, *, refresh: bool = False
+) -> bool:
+    stmt = select(CcAgentPortalAuthorization).where(CcAgentPortalAuthorization.agent_id == agent_id)
+    if refresh:
+        stmt = stmt.execution_options(populate_existing=True)
+    row = (await db.execute(stmt)).scalar_one_or_none()
     return bool(row is not None and int(row.enabled or 0) == 1)
+
+
+async def fresh_portal_execute_authorized(db: AsyncSession, agent_id: str) -> bool:
+    from .portal_execution_setting import fresh_session_bind
+
+    bind = fresh_session_bind(db)
+    if bind is None:
+        return await portal_execute_authorized(db, agent_id, refresh=True)
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    factory = async_sessionmaker(bind, expire_on_commit=True, class_=AsyncSession)
+    async with factory() as fresh:
+        return await portal_execute_authorized(fresh, agent_id)
+
+
+async def fresh_resolve_portal_mapping(
+    db: AsyncSession,
+    agent_id: str,
+    *,
+    device_mac: str | None = None,
+) -> tuple[PortalMappingView | None, str | None]:
+    from .portal_execution_setting import fresh_session_bind
+
+    bind = fresh_session_bind(db)
+    if bind is None:
+        return await resolve_portal_mapping(db, agent_id, device_mac=device_mac, refresh=True)
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    factory = async_sessionmaker(bind, expire_on_commit=True, class_=AsyncSession)
+    async with factory() as fresh:
+        return await resolve_portal_mapping(fresh, agent_id, device_mac=device_mac)
 
 
 async def set_portal_execute_authorization(
@@ -128,12 +160,13 @@ async def get_authorization_row(db: AsyncSession, agent_id: str) -> CcAgentPorta
     ).scalar_one_or_none()
 
 
-async def get_test_association(db: AsyncSession, agent_id: str) -> CcPortalTestAssociation | None:
-    return (
-        await db.execute(
-            select(CcPortalTestAssociation).where(CcPortalTestAssociation.agent_id == agent_id)
-        )
-    ).scalar_one_or_none()
+async def get_test_association(
+    db: AsyncSession, agent_id: str, *, refresh: bool = False
+) -> CcPortalTestAssociation | None:
+    stmt = select(CcPortalTestAssociation).where(CcPortalTestAssociation.agent_id == agent_id)
+    if refresh:
+        stmt = stmt.execution_options(populate_existing=True)
+    return (await db.execute(stmt)).scalar_one_or_none()
 
 
 async def get_test_association_by_companion(
@@ -168,7 +201,9 @@ async def _resident_ids_in_use(db: AsyncSession) -> set[tuple[str, str]]:
     for row in rows:
         if is_synthetic_companion_id(row.companion_id):
             continue
-        used.add((row.account_id, row.client_id))
+        account = canonical_uuid(row.account_id) or str(row.account_id or "")
+        client = canonical_uuid(row.client_id) or str(row.client_id or "")
+        used.add((account, client))
     return used
 
 
@@ -208,7 +243,7 @@ async def create_test_association(
     if existing_companion is not None:
         raise APIException(409, "synthetic companion already has a temporary owner")
 
-    resident = await resolve_verified_mapping(db, agent_id)
+    resident = await portal_mapping_for_agent(db, agent_id)
     mapped_companion = (
         await db.execute(
             select(CcBridgingcareCompanionMap).where(CcBridgingcareCompanionMap.companion_id == companion)
@@ -227,8 +262,12 @@ async def create_test_association(
         resolved_client = mapped_companion.client_id
     if not is_uuid(resolved_account) or not is_uuid(resolved_client):
         raise APIException(400, "synthetic account and client ids are required")
+    resolved_account = canonical_uuid(resolved_account) or resolved_account
+    resolved_client = canonical_uuid(resolved_client) or resolved_client
+    resident_account = canonical_uuid(getattr(resident, "account_id", None)) if resident is not None else None
+    resident_client = canonical_uuid(getattr(resident, "client_id", None)) if resident is not None else None
     if resident is not None and (
-        resident.account_id == resolved_account or resident.client_id == resolved_client
+        resident_account == resolved_account or resident_client == resolved_client
     ):
         raise APIException(409, "synthetic association cannot reuse the resident mapping")
     if (resolved_account, resolved_client) in await _resident_ids_in_use(db):
@@ -296,9 +335,10 @@ async def resolve_portal_mapping(
     agent_id: str,
     *,
     device_mac: str | None = None,
+    refresh: bool = False,
 ) -> tuple[PortalMappingView | None, str | None]:
     """Resolve Portal identity. A present test association never falls back."""
-    association = await get_test_association(db, agent_id)
+    association = await get_test_association(db, agent_id, refresh=refresh)
     if association is not None:
         reason = _association_failure(association, device_mac=device_mac)
         if reason:
@@ -313,17 +353,16 @@ async def resolve_portal_mapping(
             None,
         )
 
-    binding = (
-        await db.execute(
-            select(CcVirtualAgentBinding).where(CcVirtualAgentBinding.virtual_agent_id == agent_id)
-        )
-    ).scalars().first()
+    binding_stmt = select(CcVirtualAgentBinding).where(CcVirtualAgentBinding.virtual_agent_id == agent_id)
+    if refresh:
+        binding_stmt = binding_stmt.execution_options(populate_existing=True)
+    binding = (await db.execute(binding_stmt)).scalars().first()
     if binding is not None:
-        client_association = await get_test_association(db, binding.client_id)
+        client_association = await get_test_association(db, binding.client_id, refresh=refresh)
         if client_association is not None:
             return None, "association_restricted"
 
-    mapped = await mapping_for_agent(db, agent_id)
+    mapped = await portal_mapping_for_agent(db, agent_id, refresh=refresh)
     if mapped is None:
         return None, "mapping_unverified"
     held = await get_test_association_by_companion(db, mapped.companion_id)
@@ -361,7 +400,7 @@ async def portal_configuration_view(db: AsyncSession, agent_id: str) -> dict[str
         raise APIException(404, "agent not found")
 
     auth = authorization_view(agent_id, await get_authorization_row(db, agent_id))
-    mapped = await mapping_for_agent(db, agent_id)
+    mapped = await portal_mapping_for_agent(db, agent_id)
     verified = None
     mapping_reason = None
     if mapped is None:

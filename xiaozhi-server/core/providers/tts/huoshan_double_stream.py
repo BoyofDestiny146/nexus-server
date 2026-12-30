@@ -205,7 +205,12 @@ class TTSProvider(TTSProviderBase):
                 )
 
                 if message.sentence_type == SentenceType.FIRST:
-                    self.conn.client_abort = False
+                    from core.handle.portal_speech_turn import tts_first_may_clear_abort
+
+                    if tts_first_may_clear_abort(
+                        self.conn, getattr(message, "speech_generation", None)
+                    ):
+                        self.conn.client_abort = False
 
                 if self.conn.client_abort:
                     try:

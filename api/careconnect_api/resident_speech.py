@@ -1,6 +1,7 @@
 """Resident-safe text for API conversation paths, including Virtual Agents."""
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -25,8 +26,28 @@ def looks_like_provider_error(text: Any) -> bool:
         return True
     if _HEX_BLOB_RE.search(raw):
         return True
+    return _looks_like_json_provider_error(raw)
+
+
+def _looks_like_json_provider_error(raw: str) -> bool:
+    """Reject provider-error objects. Ordinary replies may contain those words."""
     lowered = raw.lstrip()
-    return lowered.startswith("{") and "error" in lowered.lower() and "message" in lowered.lower()
+    if not lowered.startswith("{"):
+        return False
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return '"error"' in lowered and '"message"' in lowered and (
+            "api_error" in lowered.lower() or '"code"' in lowered or '"type"' in lowered
+        )
+    if not isinstance(parsed, dict):
+        return False
+    error = parsed.get("error")
+    if error is None:
+        return False
+    if isinstance(error, dict):
+        return True
+    return "message" in parsed or "code" in parsed or "type" in parsed
 
 
 def safe_resident_text(text: Any) -> str:

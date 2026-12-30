@@ -218,7 +218,7 @@ async def test_global_off_blocks_live_post(
 ):
     posted = {"count": 0}
 
-    async def _no_post(payload, transport=None):
+    async def _no_post(payload, transport=None, timeout_s=None):
         posted["count"] += 1
         return 200, _live_body(payload), None
 
@@ -240,7 +240,7 @@ async def test_individual_off_blocks_when_global_on(
 ):
     posted = {"count": 0}
 
-    async def _no_post(payload, transport=None):
+    async def _no_post(payload, transport=None, timeout_s=None):
         posted["count"] += 1
         return 200, _live_body(payload), None
 
@@ -262,7 +262,7 @@ async def test_authorized_agent_can_execute_live(
 ):
     posted = {"payload": None}
 
-    async def _post(payload, transport=None):
+    async def _post(payload, transport=None, timeout_s=None):
         posted["payload"] = payload
         return 200, _live_body(payload), None
 
@@ -286,7 +286,7 @@ async def test_unauthorized_agent_cannot_execute_live(
 ):
     posted = {"count": 0}
 
-    async def _no_post(payload, transport=None):
+    async def _no_post(payload, transport=None, timeout_s=None):
         posted["count"] += 1
         return 200, _live_body(payload), None
 
@@ -381,7 +381,7 @@ async def test_virtual_and_solid_authorization_compatibility(
 ):
     posted = {"agents": []}
 
-    async def _post(payload, transport=None):
+    async def _post(payload, transport=None, timeout_s=None):
         posted["agents"].append(payload["companionId"])
         return 200, _live_body(payload), None
 

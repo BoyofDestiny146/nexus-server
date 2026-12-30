@@ -18,8 +18,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .conversation_triggers import authorized_resident_id, resolve_agent_type
 from .models import AiAgent, CcPortalInformationRequest
-from .portal_authorization import portal_execute_authorized, resolve_portal_mapping
-from .portal_execution_setting import portal_execution_runtime_enabled
+from .portal_authorization import (
+    fresh_portal_execute_authorized,
+    fresh_resolve_portal_mapping,
+    portal_execute_authorized,
+    resolve_portal_mapping,
+)
+from .portal_execution_setting import (
+    fresh_portal_execution_runtime_enabled,
+    portal_execution_runtime_enabled,
+)
 from .portal_information_deadline import (
     conversational_http_timeout_s,
     local_processing_deadline,
@@ -522,17 +530,45 @@ async def execute_portal_information_request(
             session_connected=session_connected,
             adapter=adapter,
         )
+    transmitted = False
     if adapter == "http":
-        # Re-read immediately before POST. A disable blocks new live requests.
-        # A POST already sent is allowed to finish.
-        if not await portal_execution_runtime_enabled(db):
+        # Fresh committed read immediately before POST. A disable, Agent
+        # revocation, or mapping change blocks a request that is not yet
+        # transmitted. A POST already sent is allowed to finish.
+        live_ok = await fresh_portal_execution_runtime_enabled(db)
+        agent_ok = await fresh_portal_execute_authorized(db, agent_id)
+        mapped_now, mapping_reason_now = await fresh_resolve_portal_mapping(
+            db, agent_id, device_mac=device_mac
+        )
+        mapping_ok = mapped_now is not None and (
+            mapped_now.account_id == context.get("accountId")
+            and mapped_now.client_id == context.get("clientId")
+            and mapped_now.companion_id == context.get("companionId")
+        )
+        if not live_ok or not agent_ok or not mapping_ok:
             adapter = "mock"
-            http_status, raw_body, error = await mock_portal_information(payload)
+            if not live_ok:
+                http_status, raw_body, error = await mock_portal_information(payload)
+            else:
+                spoken = UNAUTHORIZED_SPEECH
+                reason = "individual_disabled" if not agent_ok else str(mapping_reason_now or "mapping_unverified")
+                await _store_request(
+                    db, context, status="unauthorized", spoken=spoken, response={"reason": reason}
+                )
+                return _result(
+                    status="unauthorized",
+                    reason=reason,
+                    spoken=spoken,
+                    context=context,
+                    session_connected=False,
+                    adapter="mock",
+                )
         else:
             timeout_s = None
             if str(context.get("requestMode") or "") == "conversational":
                 timeout_s = conversational_http_timeout_s(context.get("expiration"))
             http_status, raw_body, error = await post_portal_information(payload, timeout_s=timeout_s)
+            transmitted = True
     else:
         # Mock adapter only. Never POST to a live Portal endpoint.
         http_status, raw_body, error = await mock_portal_information(payload)
@@ -655,6 +691,35 @@ async def execute_portal_information_request(
             session_connected=session_connected,
             adapter=adapter,
         )
+    live_ok = await fresh_portal_execution_runtime_enabled(db)
+    agent_ok = await fresh_portal_execute_authorized(db, agent_id)
+    mapped_now, mapping_reason_now = await fresh_resolve_portal_mapping(
+        db, agent_id, device_mac=device_mac
+    )
+    mapping_ok = mapped_now is not None and (
+        mapped_now.account_id == context.get("accountId")
+        and mapped_now.client_id == context.get("clientId")
+        and mapped_now.companion_id == context.get("companionId")
+    )
+    revoked = (not mapping_ok) or (individual_enabled and not agent_ok) or (transmitted and not live_ok)
+    if revoked:
+        await _store_request(
+            db,
+            context,
+            status="completed",
+            spoken=spoken,
+            response=valid,
+            speech_delivered=False,
+        )
+        return _result(
+            status="unauthorized",
+            reason="revoked_after_transmit" if transmitted else "authorization_changed",
+            spoken="",
+            context=context,
+            session_connected=False,
+            adapter=adapter,
+            extra={"speak": False, "revokedAfterTransmit": bool(transmitted)},
+        )
     speak = bool(session_connected)
     await _store_request(
         db,
@@ -662,7 +727,7 @@ async def execute_portal_information_request(
         status="completed",
         spoken=spoken,
         response=valid,
-        speech_delivered=speak,
+        speech_delivered=False,
     )
     return _result(
         status="completed",
@@ -688,20 +753,26 @@ async def replay_or_suppress_duplicate(
     agent_id: str,
     session_id: str | None,
     prior_spoken: str | None,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """Prevent a second spoken Portal answer for the same conversation turn."""
+    if not request_id:
+        return {"duplicateSpeech": True, "message": "", "speak": False, "reason": "missing_request"}
     row = (
         await db.execute(
-            select(CcPortalInformationRequest)
-            .where(CcPortalInformationRequest.agent_id == agent_id)
-            .order_by(CcPortalInformationRequest.id.desc())
+            select(CcPortalInformationRequest).where(
+                CcPortalInformationRequest.request_id == request_id,
+                CcPortalInformationRequest.agent_id == agent_id,
+            )
         )
-    ).scalars().first()
+    ).scalar_one_or_none()
     if row is None:
         return {"duplicateSpeech": True, "message": "", "speak": False}
     if session_id and row.conversation_session_id and row.conversation_session_id != session_id:
         return {"duplicateSpeech": True, "message": "", "speak": False, "reason": "session_mismatch"}
-    if row.speech_delivered:
+    if row.speech_delivered or (row.spoken_text or "").strip():
+        # A completed answer already offered for this request stays silent on
+        # duplicate. speech_delivered remains the playback mark, not this offer.
         return {
             "duplicateSpeech": True,
             "message": "",
@@ -709,9 +780,7 @@ async def replay_or_suppress_duplicate(
             "reason": "already_spoken",
             "requestId": row.request_id,
         }
-    spoken = (prior_spoken or row.spoken_text or "").strip()
-    row.speech_delivered = 1
-    await db.flush()
+    spoken = (prior_spoken or "").strip()
     return {
         "duplicateSpeech": False,
         "message": spoken,
@@ -768,10 +837,9 @@ async def originating_delivery_target(
         except (TypeError, ValueError, json.JSONDecodeError):
             conversational = False
         deadline = expires + timedelta(seconds=CONVERSATIONAL_LOCAL_MARGIN_S) if conversational else expires
-        now = datetime.now()
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         compare = deadline.replace(tzinfo=None) if getattr(deadline, "tzinfo", None) else deadline
-        current = now.replace(tzinfo=None) if getattr(now, "tzinfo", None) else now
-        if current > compare:
+        if now > compare:
             return {"allowed": False, "reason": "expired"}
     return {
         "allowed": True,
@@ -781,3 +849,29 @@ async def originating_delivery_target(
         "spoken": row.spoken_text,
         "speechDelivered": bool(row.speech_delivered),
     }
+
+
+async def mark_portal_speech_delivered(
+    db: AsyncSession,
+    *,
+    request_id: str,
+    agent_id: str,
+    session_id: str | None,
+) -> dict[str, Any]:
+    """Record that the originating turn transmitted speech. Not speaker playback."""
+    row = (
+        await db.execute(
+            select(CcPortalInformationRequest).where(CcPortalInformationRequest.request_id == request_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return {"updated": False, "reason": "unknown_request"}
+    if row.agent_id != agent_id:
+        return {"updated": False, "reason": "agent_mismatch"}
+    if session_id and row.conversation_session_id and row.conversation_session_id != session_id:
+        return {"updated": False, "reason": "session_mismatch"}
+    if row.status != "completed":
+        return {"updated": False, "reason": "not_completed"}
+    row.speech_delivered = 1
+    await db.flush()
+    return {"updated": True, "requestId": row.request_id}

@@ -269,7 +269,7 @@ async def test_admin_off_blocks_live_even_when_environment_and_agent_are_on(
 ):
     posted = {"count": 0}
 
-    async def _no_post(payload, transport=None):
+    async def _no_post(payload, transport=None, timeout_s=None):
         posted["count"] += 1
         return 200, _live_body(payload), None
 
@@ -296,7 +296,7 @@ async def test_disable_blocks_new_live_requests_immediately(
 ):
     posted = {"count": 0}
 
-    async def _post(payload, transport=None):
+    async def _post(payload, transport=None, timeout_s=None):
         posted["count"] += 1
         return 200, _live_body(payload), None
 
@@ -339,7 +339,7 @@ async def test_in_progress_recheck_blocks_post_if_disabled_before_send(
     posted = {"count": 0}
     checks = {"count": 0}
 
-    async def _no_post(payload, transport=None):
+    async def _no_post(payload, transport=None, timeout_s=None):
         posted["count"] += 1
         return 200, _live_body(payload), None
 
@@ -350,6 +350,7 @@ async def test_in_progress_recheck_blocks_post_if_disabled_before_send(
     monkeypatch.setenv("BRIDGINGCARE_PORTAL_INFORMATION_EXECUTE_ENABLED", "true")
     monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _no_post)
     monkeypatch.setattr("careconnect_api.portal_information_request.portal_execution_runtime_enabled", _runtime)
+    monkeypatch.setattr("careconnect_api.portal_information_request.fresh_portal_execution_runtime_enabled", _runtime)
     await _assign_info_library(client, admin_token, SOLID)
     await client.put(
         f"/api/agent/{SOLID}/portal-authorization",

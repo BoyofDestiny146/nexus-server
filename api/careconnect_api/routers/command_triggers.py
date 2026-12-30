@@ -601,6 +601,35 @@ async def internal_evaluate_trigger(
     )
 
 
+class PortalSpeechDeliveredIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agentId: str = Field(min_length=1, max_length=32)
+    requestId: str = Field(min_length=1, max_length=64)
+    sessionId: str | None = Field(default=None, max_length=80)
+
+
+@router.post(
+    "/internal/portal-information/speech-delivered",
+    response_model=None,
+    dependencies=[Depends(require_internal_token)],
+)
+async def internal_portal_speech_delivered(
+    payload: PortalSpeechDeliveredIn,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    from ..portal_information_request import mark_portal_speech_delivered
+
+    result = await mark_portal_speech_delivered(
+        db,
+        request_id=payload.requestId,
+        agent_id=payload.agentId,
+        session_id=payload.sessionId,
+    )
+    await db.commit()
+    return result
+
+
 class ConversationTurnIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

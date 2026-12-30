@@ -454,6 +454,9 @@ def select_trigger(
         if best_phrase is None:
             natural = conversational_natural_phrase(utterance, trigger)
             if natural:
+                if _contains_negation_before(tokenize(utterance), len(tokenize(utterance))):
+                    negated = True
+                    continue
                 best_phrase = natural
         if best_phrase is None:
             continue
@@ -490,8 +493,15 @@ def select_trigger(
         # not suppress symptom or escalation handling, and must not also send
         # a Portal request for the same mixed utterance.
         care_hits = [item for item in hits if _trigger_is_care_report(item)]
-        if care_hits:
-            hits = care_hits
+        hits = care_hits
+        if not hits:
+            return {
+                "matched": False,
+                "ambiguous": False,
+                "negated": negated,
+                "reason": "no_match",
+                "trigger": None,
+            }
     elif information_request and not display_request:
         hits = [item for item in hits if not _trigger_is_care_report(item)]
         conversational_hits = [item for item in hits if _trigger_is_conversational_portal(item)]

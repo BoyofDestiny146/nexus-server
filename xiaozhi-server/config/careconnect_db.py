@@ -90,6 +90,10 @@ COMMAND_TRIGGER_URL = os.environ.get(
     "CC_COMMAND_TRIGGER_URL",
     "http://127.0.0.1:8080/api/internal/command-triggers/evaluate",
 )
+PORTAL_SPEECH_DELIVERED_URL = os.environ.get(
+    "CC_PORTAL_SPEECH_DELIVERED_URL",
+    "http://127.0.0.1:8080/api/internal/portal-information/speech-delivered",
+)
 KNOWLEDGE_SEARCH_URL = os.environ.get(
     "CC_KNOWLEDGE_SEARCH_URL",
     "http://127.0.0.1:8080/api/internal/device/{mac}/knowledge-search",
@@ -670,6 +674,29 @@ def post_command_trigger(
     except Exception as e:
         log.debug("careconnect_db.post_command_trigger failed (non-fatal): %s", e)
     return None
+
+
+def mark_portal_speech_delivered(
+    agent_id: str,
+    request_id: str,
+    session_id: str | None = None,
+) -> None:
+    """Record originating-turn speech transmission. Not speaker playback."""
+    token = _token()
+    if not token or not agent_id or not request_id:
+        return
+    payload = {"agentId": agent_id, "requestId": str(request_id)[:64]}
+    if session_id:
+        payload["sessionId"] = str(session_id)[:80]
+    try:
+        httpx.post(
+            PORTAL_SPEECH_DELIVERED_URL,
+            json=payload,
+            headers={"X-Internal-Token": token},
+            timeout=0.5,
+        )
+    except Exception as e:
+        log.debug("careconnect_db.mark_portal_speech_delivered failed (non-fatal): %s", e)
 
 
 def post_revel_command(

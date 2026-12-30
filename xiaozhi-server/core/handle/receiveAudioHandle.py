@@ -121,9 +121,17 @@ async def startToChat(conn, text):
                 command.get("executed"),
             )
             await send_stt_message(conn, utterance)
+            if speech_turn_cancelled(conn, speech_generation):
+                return
             speak = getattr(conn, "_cc_speak_now", None)
             if callable(speak):
                 try:
+                    speak(
+                        "That display command isn't available yet.",
+                        log_turn=False,
+                        generation=speech_generation,
+                    )
+                except TypeError:
                     speak(
                         "That display command isn't available yet.",
                         log_turn=False,
@@ -198,6 +206,7 @@ async def startToChat(conn, text):
                     chat_text,
                     pending_turn_id,
                     send_stt_message,
+                    generation=speech_generation,
                 )
                 if acknowledgement_spoken:
                     portal_turn_id = pending_turn_id
@@ -238,6 +247,7 @@ async def startToChat(conn, text):
                 portal_turn_id,
                 None,
                 acknowledgement_spoken,
+                speech_generation,
             )
             return
 
@@ -264,6 +274,7 @@ async def startToChat(conn, text):
             portal_turn_id,
             pending_trigger,
             acknowledgement_spoken,
+            speech_generation,
         )
         return
     if speech_turn_cancelled(conn, speech_generation):
@@ -291,11 +302,14 @@ async def startToChat(conn, text):
             trigger,
             send_stt_message,
             acknowledgement_spoken=acknowledgement_spoken,
+            generation=speech_generation,
         )
         return
 
     # 首先进行意图分析，使用实际文本内容
     intent_handled = await handle_user_intent(conn, chat_text)
+    if speech_turn_cancelled(conn, speech_generation):
+        return
 
     if intent_handled:
         # 如果意图已被处理，不再进行聊天
@@ -303,6 +317,9 @@ async def startToChat(conn, text):
 
     # 意图未被处理，继续常规聊天流程，使用实际文本内容
     await send_stt_message(conn, chat_text)
+    if speech_turn_cancelled(conn, speech_generation):
+        return
+    conn.cc_chat_generation = speech_generation
     conn.executor.submit(conn.chat, chat_text)
 
 

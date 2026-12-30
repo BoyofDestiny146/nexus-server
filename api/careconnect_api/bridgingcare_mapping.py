@@ -85,6 +85,17 @@ def is_uuid(value: str | None) -> bool:
     return True
 
 
+def canonical_uuid(value: str | None) -> str | None:
+    """Return the canonical UUID form, or None when the value is not a UUID."""
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    try:
+        return str(uuid.UUID(raw))
+    except (TypeError, ValueError):
+        return None
+
+
 def assert_expected_name_is_client(*, expected_agent_name: str | None, companion_id: str) -> None:
     """Refuse using the companion's display name as the Nexus client name."""
     want = (expected_agent_name or "").strip()
@@ -148,10 +159,25 @@ async def lookup_agents_named(db: AsyncSession, name: str) -> list[AiAgent]:
 
 
 async def _freeze_verified_mapping(
-    db: AsyncSession, row: CcBridgingcareCompanionMap | None
+    db: AsyncSession,
+    row: CcBridgingcareCompanionMap | None,
+    *,
+    portal: bool = False,
 ) -> CcBridgingcareCompanionMap | None:
-    """Same freeze rules for agent-id and companion-id lookups."""
+    """Same freeze rules for agent-id and companion-id lookups.
+
+    Assessment and escalation keep Nx/MAC registration ids. Portal information
+    may use the verified stored registeredDeviceId. Assessment mapping rejects
+    synthetic Nx-SYNTH ids.
+    """
     if row is None or row.verified_at is None:
+        return None
+    if not portal and str(row.companion_id or "").startswith("Nx-SYNTH-"):
+        return None
+    if portal:
+        if not is_stored_companion_id(row.companion_id):
+            return None
+    elif not is_companion_registration_id(row.companion_id):
         return None
     agent = await db.get(AiAgent, row.agent_id)
     if agent is None:
@@ -190,6 +216,22 @@ async def resolve_verified_mapping(
         )
     ).scalar_one_or_none()
     return await _freeze_verified_mapping(db, row)
+
+
+async def resolve_verified_portal_mapping(
+    db: AsyncSession, agent_id: str, *, refresh: bool = False
+) -> CcBridgingcareCompanionMap | None:
+    """Portal mapping may use the stored registeredDeviceId."""
+    raw = (agent_id or "").strip()
+    if not is_nexus_agent_id(raw):
+        return None
+    stmt = select(CcBridgingcareCompanionMap).where(
+        CcBridgingcareCompanionMap.agent_id == raw
+    )
+    if refresh:
+        stmt = stmt.execution_options(populate_existing=True)
+    row = (await db.execute(stmt)).scalar_one_or_none()
+    return await _freeze_verified_mapping(db, row, portal=True)
 
 
 async def resolve_verified_client_by_account(

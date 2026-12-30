@@ -84,6 +84,7 @@ class ChatConn(FakeConn):
 
     def clearSpeakStatus(self) -> None:
         self.client_is_speaking = False
+        self.device_state = "listening"
 
 
 def _install_start_to_chat_stubs() -> None:
@@ -457,8 +458,8 @@ class StartToChatConcurrencyTest(unittest.IsolatedAsyncioTestCase):
 
         original_ack = start_delayed_portal_acknowledgement
 
-        async def aborting_ack(conn, chat_text, turn_id, send_stt_message):
-            started = await original_ack(conn, chat_text, turn_id, send_stt_message)
+        async def aborting_ack(conn, chat_text, turn_id, send_stt_message, generation=None):
+            started = await original_ack(conn, chat_text, turn_id, send_stt_message, generation)
             cancel_speech_turn(conn)
             return started
 

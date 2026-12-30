@@ -70,7 +70,7 @@ async def evaluate_conversation_turn(
         db,
         utterance=utterance,
         agent_id=agent_id,
-        device_mac=mac if resolved_type == AGENT_SOLID else device_mac,
+        device_mac=mac,
         source=source,
         dry_run=dry_run,
         execute=execute,

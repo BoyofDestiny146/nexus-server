@@ -29,7 +29,7 @@ async def test_natural_oxygen_phrase_still_requires_authorization(
 ):
     posted = {"count": 0}
 
-    async def _no_post(payload, transport=None):
+    async def _no_post(payload, transport=None, timeout_s=None):
         posted["count"] += 1
         return 200, {}, None
 

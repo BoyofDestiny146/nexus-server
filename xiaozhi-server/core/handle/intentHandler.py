@@ -105,8 +105,14 @@ async def process_intent_result(conn, intent_result, original_text):
                 "arguments": function_args,
             }
 
+            originating = getattr(conn, "cc_speech_generation", None)
             await send_stt_message(conn, original_text)
-            conn.client_abort = False
+            from core.handle.portal_speech_turn import originating_turn_owns
+
+            if originating is not None and not originating_turn_owns(
+                conn, originating, getattr(conn, "session_id", None)
+            ):
+                return True
 
             # 使用executor执行函数调用和结果处理
             def process_function_call():

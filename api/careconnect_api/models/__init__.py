@@ -1177,7 +1177,7 @@ class CcPortalInformationRequest(Base):
     client_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     companion_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
-    spoken_text: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    spoken_text: Mapped[str | None] = mapped_column(String(800), nullable=True)
     speech_delivered: Mapped[int] = mapped_column(SmallInteger, default=0)
     response_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
