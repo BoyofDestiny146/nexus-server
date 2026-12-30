@@ -12,7 +12,7 @@ from core.providers.tts.dto.dto import TTSMessageDTO, SentenceType
 TAG = __name__
 
 
-async def handle_user_intent(conn, text):
+async def handle_user_intent(conn, text, generation=None):
     # 预处理输入文本，处理可能的JSON格式
     try:
         if text.strip().startswith('{') and text.strip().endswith('}'):
@@ -41,7 +41,7 @@ async def handle_user_intent(conn, text):
     # 会话开始时生成sentence_id
     conn.sentence_id = str(uuid.uuid4().hex)
     # 处理各种意图
-    return await process_intent_result(conn, intent_result, text)
+    return await process_intent_result(conn, intent_result, text, generation=generation)
 
 
 async def check_direct_exit(conn, text):
@@ -74,7 +74,7 @@ async def analyze_intent_with_llm(conn, text):
     return None
 
 
-async def process_intent_result(conn, intent_result, original_text):
+async def process_intent_result(conn, intent_result, original_text, generation=None):
     """处理意图识别结果"""
     try:
         # 尝试将结果解析为JSON
@@ -105,17 +105,25 @@ async def process_intent_result(conn, intent_result, original_text):
                 "arguments": function_args,
             }
 
-            originating = getattr(conn, "cc_speech_generation", None)
+            originating = generation
+            if originating is None:
+                current = getattr(conn, "cc_speech_generation", None)
+                originating = int(current) if current is not None else None
+            originating_session = getattr(conn, "session_id", None)
             await send_stt_message(conn, original_text)
             from core.handle.portal_speech_turn import originating_turn_owns
 
             if originating is not None and not originating_turn_owns(
-                conn, originating, getattr(conn, "session_id", None)
+                conn, originating, originating_session
             ):
                 return True
 
             # 使用executor执行函数调用和结果处理
             def process_function_call():
+                if originating is not None and not originating_turn_owns(
+                    conn, originating, originating_session
+                ):
+                    return
                 conn.dialogue.put(Message(role="user", content=original_text))
 
                 # 使用统一工具处理器处理所有工具调用
@@ -133,24 +141,28 @@ async def process_intent_result(conn, intent_result, original_text):
                     )
 
                 if result:
+                    if originating is not None and not originating_turn_owns(
+                        conn, originating, originating_session
+                    ):
+                        return
                     if result.action == Action.RESPONSE:  # 直接回复前端
                         text = result.response
                         if text is not None:
-                            speak_txt(conn, text)
+                            speak_txt(conn, text, generation=originating)
                     elif result.action == Action.REQLLM:  # 调用函数后再请求llm生成回复
                         text = result.result
                         conn.dialogue.put(Message(role="tool", content=text))
                         llm_result = conn.intent.replyResult(text, original_text)
                         if llm_result is None:
                             llm_result = text
-                        speak_txt(conn, llm_result)
+                        speak_txt(conn, llm_result, generation=originating)
                     elif (
                         result.action == Action.NOTFOUND
                         or result.action == Action.ERROR
                     ):
                         text = result.result
                         if text is not None:
-                            speak_txt(conn, text)
+                            speak_txt(conn, text, generation=originating)
                     elif function_name != "play_music":
                         # For backward compatibility with original code
                         # 获取当前最新的文本索引
@@ -158,7 +170,7 @@ async def process_intent_result(conn, intent_result, original_text):
                         if text is None:
                             text = result.result
                         if text is not None:
-                            speak_txt(conn, text)
+                            speak_txt(conn, text, generation=originating)
 
             # 将函数执行放在线程池中
             conn.executor.submit(process_function_call)
@@ -169,20 +181,36 @@ async def process_intent_result(conn, intent_result, original_text):
         return False
 
 
-def speak_txt(conn, text):
+def speak_txt(conn, text, generation=None):
+    from core.handle.portal_speech_turn import originating_turn_owns
+
+    if generation is not None and not originating_turn_owns(
+        conn, generation, getattr(conn, "session_id", None)
+    ):
+        return
     conn.tts.tts_text_queue.put(
         TTSMessageDTO(
             sentence_id=conn.sentence_id,
             sentence_type=SentenceType.FIRST,
             content_type=ContentType.ACTION,
+            speech_generation=generation,
         )
     )
-    conn.tts.tts_one_sentence(conn, ContentType.TEXT, content_detail=text)
+    try:
+        conn.tts.tts_one_sentence(
+            conn,
+            ContentType.TEXT,
+            content_detail=text,
+            speech_generation=generation,
+        )
+    except TypeError:
+        conn.tts.tts_one_sentence(conn, ContentType.TEXT, content_detail=text)
     conn.tts.tts_text_queue.put(
         TTSMessageDTO(
             sentence_id=conn.sentence_id,
             sentence_type=SentenceType.LAST,
             content_type=ContentType.ACTION,
+            speech_generation=generation,
         )
     )
     conn.dialogue.put(Message(role="assistant", content=text))

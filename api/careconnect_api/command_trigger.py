@@ -712,9 +712,12 @@ async def evaluate_utterance(
                 request_id=request_id,
             )
             await db.commit()
+            speak = bool(replay.get("speak")) and bool(replay.get("message"))
             base["spokenResponse"] = replay.get("message") or ""
-            base["duplicateSpeech"] = True
-            base["speak"] = bool(replay.get("speak"))
+            base["duplicateSpeech"] = not speak
+            base["speak"] = speak
+            if not speak:
+                base["reason"] = str(replay.get("reason") or "duplicate")
         else:
             base["spokenResponse"] = trigger.get("spokenResponse") or "That command was just used."
         return base

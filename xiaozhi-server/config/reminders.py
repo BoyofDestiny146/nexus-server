@@ -77,11 +77,55 @@ def add_reminder(agent_id: str, text: str, due_at: int,
     return rec
 
 
+CLAIM_TTL_S = 60
+
+
 def due_reminders(agent_id: str, now: int | None = None) -> list[dict]:
     """Un-fired reminders whose due time has arrived (<= now)."""
     now = int(now if now is not None else time.time())
-    return [r for r in _load().get(agent_id, [])
-            if not r.get("fired") and int(r.get("due_at", 0)) <= now]
+    due = []
+    for reminder in _load().get(agent_id, []):
+        if reminder.get("fired") or int(reminder.get("due_at", 0)) > now:
+            continue
+        claimed_at = reminder.get("delivering_at")
+        if claimed_at is not None and now - int(claimed_at) < CLAIM_TTL_S:
+            continue
+        due.append(reminder)
+    return due
+
+
+def claim_reminder(agent_id: str, reminder_id: str, now: int | None = None) -> bool:
+    """Claim one due reminder so two connections cannot deliver it together."""
+    now = int(now if now is not None else time.time())
+    with _lock:
+        d = _load()
+        for reminder in d.get(agent_id, []):
+            if reminder.get("id") != reminder_id:
+                continue
+            if reminder.get("fired"):
+                return False
+            claimed_at = reminder.get("delivering_at")
+            if claimed_at is not None and now - int(claimed_at) < CLAIM_TTL_S:
+                return False
+            reminder["delivering_at"] = now
+            _save(d)
+            return True
+    return False
+
+
+def release_reminder_claim(agent_id: str, reminder_id: str) -> None:
+    """Return an undelivered reminder to the due list after abort or failure."""
+    with _lock:
+        d = _load()
+        changed = False
+        for reminder in d.get(agent_id, []):
+            if reminder.get("id") != reminder_id:
+                continue
+            if "delivering_at" in reminder:
+                reminder.pop("delivering_at", None)
+                changed = True
+        if changed:
+            _save(d)
 
 
 def mark_fired(agent_id: str, reminder_id: str) -> None:
@@ -92,6 +136,7 @@ def mark_fired(agent_id: str, reminder_id: str) -> None:
         for r in d.get(agent_id, []):
             if r.get("id") != reminder_id:
                 continue
+            r.pop("delivering_at", None)
             if r.get("recurring") == "daily":
                 r["due_at"] = int(r.get("due_at", time.time())) + 86400
                 r["fired"] = False

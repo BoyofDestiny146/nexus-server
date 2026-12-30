@@ -64,6 +64,21 @@ def originating_turn_owns(
     return not speech_turn_cancelled(conn, generation)
 
 
+def tts_message_owns(conn: Any, message_generation: int | None) -> bool:
+    """Drop queued speech that belongs to a superseded originating turn."""
+    if message_generation is None:
+        return True
+    current = getattr(conn, "cc_speech_generation", None)
+    if current is None:
+        return True
+    if int(current) != int(message_generation):
+        return False
+    originating_session = getattr(conn, "cc_speech_session_id", None)
+    if originating_session and getattr(conn, "session_id", None) != originating_session:
+        return False
+    return True
+
+
 def begin_new_speech_turn(conn: Any) -> int:
     """Start a new user turn. Leftover abort from a previous conversation is obsolete.
 
@@ -175,7 +190,9 @@ def portal_answer_text(trigger: dict | None, acknowledgement_spoken: bool) -> st
     spoken = trigger.get("spokenResponse")
     if spoken is None:
         spoken = "Okay."
-    if trigger.get("duplicateSpeech") or trigger.get("speak") is False:
+    if trigger.get("speak") is False:
+        return ""
+    if trigger.get("duplicateSpeech") and not str(trigger.get("spokenResponse") or "").strip():
         return ""
     if not spoken:
         spoken = "Okay."
@@ -332,7 +349,9 @@ async def speak_completed_trigger(
     spoken = portal_answer_text(trigger, acknowledgement_spoken)
     if spoken == "":
         raw = trigger.get("spokenResponse")
-        if trigger.get("duplicateSpeech") or trigger.get("speak") is False:
+        if trigger.get("speak") is False:
+            return
+        if trigger.get("duplicateSpeech") and not str(trigger.get("spokenResponse") or "").strip():
             return
         if raw == CHECKING_READINGS_SPEECH and acknowledgement_spoken:
             return

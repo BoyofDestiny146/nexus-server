@@ -129,7 +129,7 @@ def _install_start_to_chat_stubs() -> None:
         intent = types.ModuleType("core.handle.intentHandler")
         sys.modules["core.handle.intentHandler"] = intent
     if not hasattr(intent, "handle_user_intent"):
-        async def handle_user_intent(conn, text):
+        async def handle_user_intent(conn, text, generation=None):
             return bool(getattr(conn, "intent_handled", False))
 
         intent.handle_user_intent = handle_user_intent
@@ -567,7 +567,7 @@ class StartToChatConcurrencyTest(unittest.IsolatedAsyncioTestCase):
         )
         submitted: list[str] = []
         self.conn.executor = types.SimpleNamespace(
-            submit=lambda fn, text: submitted.append(text)
+            submit=lambda fn, text, **kwargs: submitted.append(text)
         )
         with p1, p2:
             await self.receive.startToChat(self.conn, ORDINARY_REPLY)

@@ -204,6 +204,11 @@ class TTSProvider(TTSProviderBase):
                     f"收到TTS任务｜{message.sentence_type.name} ｜ {message.content_type.name} | 会话ID: {self.conn.sentence_id}"
                 )
 
+                from core.handle.portal_speech_turn import tts_message_owns
+
+                if not tts_message_owns(self.conn, getattr(message, "speech_generation", None)):
+                    continue
+
                 if message.sentence_type == SentenceType.FIRST:
                     from core.handle.portal_speech_turn import tts_first_may_clear_abort
 

@@ -216,6 +216,7 @@ class TTSProviderBase(ABC):
         content_detail=None,
         content_file=None,
         sentence_id=None,
+        speech_generation=None,
     ):
         """发送一句话"""
         if not sentence_id:
@@ -238,6 +239,7 @@ class TTSProviderBase(ABC):
                     content_type=content_type,
                     content_detail=content_detail,
                     content_file=content_file,
+                    speech_generation=speech_generation,
                 )
             )
             return
@@ -251,6 +253,7 @@ class TTSProviderBase(ABC):
                     content_type=content_type,
                     content_detail=seg,
                     content_file=content_file,
+                    speech_generation=speech_generation,
                 )
             )
 
@@ -275,6 +278,10 @@ class TTSProviderBase(ABC):
         while not self.conn.stop_event.is_set():
             try:
                 message = self.tts_text_queue.get(timeout=1)
+                from core.handle.portal_speech_turn import tts_message_owns
+
+                if not tts_message_owns(self.conn, getattr(message, "speech_generation", None)):
+                    continue
                 if message.sentence_type == SentenceType.FIRST:
                     from core.handle.portal_speech_turn import tts_first_may_clear_abort
 

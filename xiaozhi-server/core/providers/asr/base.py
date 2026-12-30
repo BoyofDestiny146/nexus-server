@@ -194,7 +194,14 @@ class ASRProviderBase(ABC):
                     )
                     speak = getattr(conn, "_cc_speak_now", None)
                     if decision.get("speak") and callable(speak):
-                        speak(decision["speak"])
+                        current = getattr(conn, "cc_speech_generation", None)
+                        try:
+                            speak(
+                                decision["speak"],
+                                generation=int(current) if current is not None else None,
+                            )
+                        except TypeError:
+                            speak(decision["speak"])
                     raw_text = ""
             except Exception as exc:
                 # A failed language check must not drop a usable transcript.

@@ -155,7 +155,7 @@ class BarrierTest(unittest.IsolatedAsyncioTestCase):
             await fake_send_stt(conn, text)
 
         submitted: list[str] = []
-        self.conn.executor = types.SimpleNamespace(submit=lambda fn, text: submitted.append(text))
+        self.conn.executor = types.SimpleNamespace(submit=lambda fn, text, **kwargs: submitted.append(text))
 
         def evaluate():
             return None
@@ -317,7 +317,7 @@ class BarrierTest(unittest.IsolatedAsyncioTestCase):
             return None
 
         submitted: list[str] = []
-        self.conn.executor = types.SimpleNamespace(submit=lambda fn, text: submitted.append(text))
+        self.conn.executor = types.SimpleNamespace(submit=lambda fn, text, **kwargs: submitted.append(text))
         p1, p2 = self._patch_triggers(
             evaluate, preview={"matched": False, "conversationalPortal": False}
         )

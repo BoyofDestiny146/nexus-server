@@ -307,7 +307,9 @@ async def startToChat(conn, text):
         return
 
     # 首先进行意图分析，使用实际文本内容
-    intent_handled = await handle_user_intent(conn, chat_text)
+    intent_handled = await handle_user_intent(
+        conn, chat_text, generation=speech_generation
+    )
     if speech_turn_cancelled(conn, speech_generation):
         return
 
@@ -320,7 +322,12 @@ async def startToChat(conn, text):
     if speech_turn_cancelled(conn, speech_generation):
         return
     conn.cc_chat_generation = speech_generation
-    conn.executor.submit(conn.chat, chat_text)
+    conn.executor.submit(
+        conn.chat,
+        chat_text,
+        generation=speech_generation,
+        session_id=getattr(conn, "session_id", None),
+    )
 
 
 async def no_voice_close_connect(conn, have_voice):

@@ -424,11 +424,13 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
     def test_ordinary_non_portal_conversation_path_unchanged(self):
         handle = (ROOT / "core" / "handle" / "receiveAudioHandle.py").read_text()
         start = handle.split("async def startToChat(conn, text):", 1)[1]
-        self.assertIn("await handle_user_intent(conn, chat_text)", start)
-        self.assertIn("conn.executor.submit(conn.chat, chat_text)", start)
+        self.assertIn("await handle_user_intent(", start)
+        self.assertIn("generation=speech_generation", start)
+        self.assertIn("generation=speech_generation", start)
+        self.assertIn("conn.executor.submit(", start)
         chat = (ROOT / "core" / "connection.py").read_text()
         self.assertIn("sentence_type=SentenceType.LAST", chat)
-        self.assertIn("def chat(self, query, tool_call=False, depth=0):", chat)
+        self.assertIn("def chat(self, query, tool_call=False, depth=0, generation=None, session_id=None):", chat)
 
     def test_digital_signage_trigger_keeps_oneshot_speech(self):
         conn = FakeConn()

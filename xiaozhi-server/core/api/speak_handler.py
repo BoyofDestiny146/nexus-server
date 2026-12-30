@@ -64,7 +64,9 @@ def speak_on_matching_handlers(
         if not callable(speak):
             continue
         try:
-            speak(text, log_turn=False)
+            queued = speak(text, log_turn=False)
+            if queued is False:
+                continue
             spoken += 1
         except Exception as exc:
             log.warning(

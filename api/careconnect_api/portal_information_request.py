@@ -277,8 +277,12 @@ async def _store_request(
     spoken: str | None = None,
     response: dict[str, Any] | None = None,
     speech_delivered: bool = False,
+    adapter: str | None = None,
 ) -> CcPortalInformationRequest:
     expires = _parse_z(str(context.get("expiration"))) or (_now() + timedelta(seconds=REQUEST_TTL_S))
+    stored_response = dict(response or {})
+    if adapter:
+        stored_response["_nexusAdapter"] = adapter
     row = CcPortalInformationRequest(
         request_id=str(context["requestId"]),
         correlation_id=str(context["correlationId"]),
@@ -297,7 +301,7 @@ async def _store_request(
         status=status,
         spoken_text=(spoken or None),
         speech_delivered=1 if speech_delivered else 0,
-        response_json=json.dumps(response or {}, separators=(",", ":")),
+        response_json=json.dumps(stored_response, separators=(",", ":")),
         expires_at=expires.replace(tzinfo=None),
     )
     db.add(row)
@@ -710,6 +714,7 @@ async def execute_portal_information_request(
             spoken=spoken,
             response=valid,
             speech_delivered=False,
+            adapter=adapter,
         )
         return _result(
             status="unauthorized",
@@ -728,6 +733,7 @@ async def execute_portal_information_request(
         spoken=spoken,
         response=valid,
         speech_delivered=False,
+        adapter=adapter,
     )
     return _result(
         status="completed",
@@ -770,22 +776,76 @@ async def replay_or_suppress_duplicate(
         return {"duplicateSpeech": True, "message": "", "speak": False}
     if session_id and row.conversation_session_id and row.conversation_session_id != session_id:
         return {"duplicateSpeech": True, "message": "", "speak": False, "reason": "session_mismatch"}
-    if row.speech_delivered or (row.spoken_text or "").strip():
-        # A completed answer already offered for this request stays silent on
-        # duplicate. speech_delivered remains the playback mark, not this offer.
+    stored = (row.spoken_text or "").strip()
+    if row.speech_delivered:
+        # Transmission mark only. Firmware does not confirm physical playback.
         return {
             "duplicateSpeech": True,
             "message": "",
             "speak": False,
             "reason": "already_spoken",
             "requestId": row.request_id,
+            "speechDelivered": True,
         }
-    spoken = (prior_spoken or "").strip()
+    if row.status != "completed" or not stored:
+        spoken = (prior_spoken or "").strip()
+        return {
+            "duplicateSpeech": False,
+            "message": spoken,
+            "speak": bool(spoken),
+            "requestId": row.request_id,
+            "speechDelivered": False,
+        }
+    target = await originating_delivery_target(
+        db,
+        request_id=row.request_id,
+        agent_id=agent_id,
+        session_id=session_id,
+    )
+    if not target.get("allowed"):
+        return {
+            "duplicateSpeech": True,
+            "message": "",
+            "speak": False,
+            "reason": str(target.get("reason") or "not_deliverable"),
+            "requestId": row.request_id,
+            "speechDelivered": False,
+        }
+    stored_adapter = "mock"
+    try:
+        stored_response = json.loads(row.response_json or "{}")
+        if isinstance(stored_response, dict) and stored_response.get("_nexusAdapter"):
+            stored_adapter = str(stored_response.get("_nexusAdapter"))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        stored_adapter = "mock"
+    live_ok = await fresh_portal_execution_runtime_enabled(db)
+    agent_ok = await fresh_portal_execute_authorized(db, agent_id)
+    mapped_now, _mapping_reason = await fresh_resolve_portal_mapping(db, agent_id)
+    mapping_ok = mapped_now is not None and (
+        (not row.account_id or mapped_now.account_id == row.account_id)
+        and (not row.client_id or mapped_now.client_id == row.client_id)
+        and (not row.companion_id or mapped_now.companion_id == row.companion_id)
+    )
+    live_answer = stored_adapter == "http"
+    revoked = (not mapping_ok) or (live_answer and (not live_ok or not agent_ok))
+    if revoked:
+        return {
+            "duplicateSpeech": True,
+            "message": "",
+            "speak": False,
+            "reason": "authorization_changed",
+            "requestId": row.request_id,
+            "speechDelivered": False,
+        }
+    # Stored text is a generated answer that was not transmitted. Replay it.
+    # This is not a physical playback confirmation.
     return {
         "duplicateSpeech": False,
-        "message": spoken,
-        "speak": bool(spoken),
+        "message": stored,
+        "speak": True,
+        "reason": "replay_unheard",
         "requestId": row.request_id,
+        "speechDelivered": False,
     }
 
 
