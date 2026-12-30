@@ -124,9 +124,16 @@ async def deliver_occurrence(
             n = 0
         if n > 0:
             spoken_any = True
-        elif (result or {}).get("uncertain") or (result or {}).get("retry") is False:
+        elif (result or {}).get("uncertain") or (
+            (result or {}).get("retry") is False
+            and (
+                (result or {}).get("accepted")
+                or (result or {}).get("transmitting")
+            )
+        ):
             # Request timeout after accept is not proof the speech was unsent.
             # Do not retry and risk duplicate speech. This is not playback proof.
+            # A matched Watcher that refused speech is not accepted delivery.
             spoken_any = True
     if not spoken_any:
         log.info(

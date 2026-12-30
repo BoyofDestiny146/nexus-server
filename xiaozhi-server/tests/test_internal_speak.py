@@ -135,6 +135,28 @@ async def test_speak_matching_handler_gets_verbatim_text(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_matched_watcher_refusal_is_retryable_not_accepted(monkeypatch):
+    monkeypatch.setattr(
+        "core.api.speak_handler._expected_internal_token", lambda: "secret"
+    )
+    target = FakeHandler("e0:72:a1:db:36:40")
+    target.cc_user_turn_active = True
+    app = {"websocket_server": FakeServer([target])}
+    req = FakeRequest(
+        {"X-Internal-Token": "secret"},
+        {"deviceId": CANONICAL, "text": SPOKEN},
+        app,
+    )
+    resp = await handle_device_speak(req)
+    body = json.loads(resp.body)
+    assert body["ok"] is True
+    assert body["spoken"] == 0
+    assert target.spoken == []
+    assert body.get("accepted") is False
+    assert body.get("retry") is True
+
+
+@pytest.mark.asyncio
 async def test_speak_offline_is_zero(monkeypatch):
     monkeypatch.setattr(
         "core.api.speak_handler._expected_internal_token", lambda: "secret"

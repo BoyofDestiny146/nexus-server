@@ -113,6 +113,15 @@ class FakeIntentTTS:
 
 
 def _load_intent_handler():
+    stub_names = (
+        "core.handle.sendAudioHandle",
+        "core.handle.helloHandle",
+        "core.utils.util",
+        "core.utils.dialogue",
+        "plugins_func.register",
+        "core.handle.intentHandler",
+    )
+    previous = {name: sys.modules.get(name) for name in stub_names}
     send_mod = types.ModuleType("core.handle.sendAudioHandle")
     send_mod.send_stt_message = AsyncMock(return_value=None)
     hello_mod = types.ModuleType("core.handle.helloHandle")
@@ -132,8 +141,15 @@ def _load_intent_handler():
     sys.modules.pop("core.handle.intentHandler", None)
     source = (ROOT / "core" / "handle" / "intentHandler.py").read_text()
     ns = {"__name__": "intentHandler"}
-    exec(compile(source, "intentHandler.py", "exec"), ns)
-    return ns
+    try:
+        exec(compile(source, "intentHandler.py", "exec"), ns)
+        return ns
+    finally:
+        for name, module in previous.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
 
 
 class IntentConn:
@@ -492,9 +508,7 @@ class CareConnectSpeakTimeoutTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome, SPEECH_TRANSMITTED)
 
     def test_speak_timeouts_distinguish_accept_queue_and_transmission(self):
-        api_src = Path(
-            "/mnt/xiaozhi/nexus-portal-request-dev-20261228/api/careconnect_api/xiaozhi_control.py"
-        ).read_text()
+        api_src = (ROOT.parent / "api" / "careconnect_api" / "xiaozhi_control.py").read_text()
         turn_src = (ROOT / "core" / "handle" / "portal_speech_turn.py").read_text()
         self.assertTrue(
             "SPEAK_ACCEPT" in api_src
@@ -512,12 +526,8 @@ class CareConnectSpeakTimeoutTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("playback_ack", api_src)
 
     async def test_http_timeout_does_not_authorize_duplicate_speech(self):
-        api_src = Path(
-            "/mnt/xiaozhi/nexus-portal-request-dev-20261228/api/careconnect_api/xiaozhi_control.py"
-        ).read_text()
-        calendar_src = Path(
-            "/mnt/xiaozhi/nexus-portal-request-dev-20261228/api/careconnect_api/calendar_poller.py"
-        ).read_text()
+        api_src = (ROOT.parent / "api" / "careconnect_api" / "xiaozhi_control.py").read_text()
+        calendar_src = (ROOT.parent / "api" / "careconnect_api" / "calendar_poller.py").read_text()
         self.assertTrue(
             "retry" in api_src.lower()
             or "uncertain" in api_src.lower()

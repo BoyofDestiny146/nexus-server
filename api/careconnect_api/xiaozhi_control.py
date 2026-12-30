@@ -163,7 +163,7 @@ async def notify_xiaozhi_speak(
             "transmitting": transmitting,
             "retry": retry,
         }
-    except httpx.ConnectTimeout as exc:
+    except (httpx.ConnectTimeout, httpx.WriteTimeout, httpx.PoolTimeout) as exc:
         log.warning(
             "xiaozhi speak accept timeout device=%s mac=%s err=%s",
             device_id,
@@ -178,7 +178,7 @@ async def notify_xiaozhi_speak(
             "accepted": False,
             "retry": True,
         }
-    except (httpx.ReadTimeout, httpx.TimeoutException) as exc:
+    except httpx.ReadTimeout as exc:
         log.warning(
             "xiaozhi speak transmission wait timeout device=%s mac=%s err=%s",
             device_id,
@@ -193,6 +193,21 @@ async def notify_xiaozhi_speak(
             "accepted": True,
             "uncertain": True,
             "retry": False,
+        }
+    except httpx.TimeoutException as exc:
+        log.warning(
+            "xiaozhi speak timeout before acceptance device=%s mac=%s err=%s",
+            device_id,
+            mac,
+            type(exc).__name__,
+        )
+        return {
+            "attempted": True,
+            "ok": False,
+            "spoken": 0,
+            "error": type(exc).__name__,
+            "accepted": False,
+            "retry": True,
         }
     except Exception as exc:
         log.warning(
