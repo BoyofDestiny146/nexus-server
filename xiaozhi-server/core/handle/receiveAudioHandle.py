@@ -81,6 +81,12 @@ async def startToChat(conn, text):
     if conn.client_is_speaking:
         await handleAbortMessage(conn)
 
+    from core.handle.portal_speech_turn import begin_new_speech_turn, speech_turn_cancelled
+
+    # New-turn boundary: a previous interrupted conversation must not silence
+    # this utterance. Cancellation of this turn will set client_abort again.
+    speech_generation = begin_new_speech_turn(conn)
+
     from core.revel_wake import strip_wake_prefix, utterance_from_asr_text
 
     utterance = utterance_from_asr_text(actual_text)
@@ -136,15 +142,21 @@ async def startToChat(conn, text):
     checking_speech = "Let me check your recorded readings."
     portal_turn_id = None
     stt_started = False
+    portal_wait_status = "done"
     try:
         from config.careconnect_db import lookup_agent_id, post_command_trigger
         from core.handle.portal_speech_turn import (
+            EXPIRED_SPEECH,
+            PORTAL_ACK_DELAY_S,
+            PORTAL_EVALUATE_WAIT_S,
             new_portal_turn_id,
             start_delayed_portal_acknowledgement,
+            wait_for_portal_worker,
         )
 
         agent_id = getattr(conn, "cc_agent_id", None) or lookup_agent_id(conn.device_id or "")
-        preview = post_command_trigger(
+        preview = await asyncio.to_thread(
+            post_command_trigger,
             agent_id or "",
             chat_text,
             getattr(conn, "device_id", None),
@@ -152,6 +164,8 @@ async def startToChat(conn, text):
             session_connected=True,
             preview_only=True,
         )
+        if speech_turn_cancelled(conn, speech_generation):
+            return
         preview_conversational = bool(preview and preview.get("matched") and preview.get("conversationalPortal"))
         result_box: dict = {}
 
@@ -166,11 +180,16 @@ async def startToChat(conn, text):
 
         worker = threading.Thread(target=_evaluate, daemon=True)
         worker.start()
-        worker.join(1.0)
+        wait_started = time.monotonic()
+        portal_wait_status = await wait_for_portal_worker(
+            conn, worker, PORTAL_ACK_DELAY_S, speech_generation
+        )
         if (
-            worker.is_alive()
+            portal_wait_status != "cancelled"
+            and worker.is_alive()
             and preview_conversational
             and not acknowledgement_spoken
+            and not speech_turn_cancelled(conn, speech_generation)
         ):
             pending_turn_id = new_portal_turn_id()
             try:
@@ -185,15 +204,41 @@ async def startToChat(conn, text):
                     stt_started = True
             except Exception:
                 acknowledgement_spoken = False
-        worker.join()
-        trigger = result_box.get("trigger")
+        remaining = PORTAL_EVALUATE_WAIT_S - (time.monotonic() - wait_started)
+        if worker.is_alive() and remaining > 0 and portal_wait_status != "cancelled":
+            portal_wait_status = await wait_for_portal_worker(
+                conn, worker, remaining, speech_generation
+            )
+        if speech_turn_cancelled(conn, speech_generation) or portal_wait_status == "cancelled":
+            trigger = None
+            portal_wait_status = "cancelled"
+        elif worker.is_alive():
+            # Shared evaluate window expired. Discard a late worker result.
+            trigger = None
+            portal_wait_status = "timeout"
+        else:
+            trigger = result_box.get("trigger")
     except Exception as exc:
         conn.logger.bind(tag=TAG).debug(f"command trigger lookup failed: {exc}")
         trigger = None
+    if portal_wait_status == "cancelled" and not portal_turn_id:
+        return
     if portal_turn_id:
-        from core.handle.portal_speech_turn import finish_pending_portal_turn, session_can_speak
+        from core.handle.portal_speech_turn import (
+            EXPIRED_SPEECH,
+            finish_pending_portal_turn,
+            session_can_speak,
+        )
 
-        if not getattr(conn, "cc_portal_pending", False) and not session_can_speak(conn):
+        if speech_turn_cancelled(conn, speech_generation) or (
+            not getattr(conn, "cc_portal_pending", False) and not session_can_speak(conn)
+        ):
+            await finish_pending_portal_turn(
+                conn,
+                portal_turn_id,
+                None,
+                acknowledgement_spoken,
+            )
             return
 
         if trigger and trigger.get("handled"):
@@ -211,12 +256,17 @@ async def startToChat(conn, text):
                 trigger.get("apiAccepted"),
                 trigger.get("playerExecuted"),
             )
+        pending_trigger = trigger if trigger and trigger.get("handled") else None
+        if pending_trigger is None and portal_wait_status == "timeout":
+            pending_trigger = {"handled": True, "spokenResponse": EXPIRED_SPEECH}
         await finish_pending_portal_turn(
             conn,
             portal_turn_id,
-            trigger if trigger and trigger.get("handled") else None,
+            pending_trigger,
             acknowledgement_spoken,
         )
+        return
+    if speech_turn_cancelled(conn, speech_generation):
         return
     if trigger and trigger.get("handled"):
         conn.cc_last_revel_action = {

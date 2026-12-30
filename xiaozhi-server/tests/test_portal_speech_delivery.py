@@ -103,6 +103,8 @@ class FakeConn:
         self.cc_portal_pending = False
         self.cc_portal_turn_id = None
         self.cc_open_speech = False
+        self.cc_speech_generation = 0
+        self.cc_portal_speech_generation = None
         self.protocol: list[tuple] = []
         self.spoken_now: list[str] = []
         self.device_state = "listening"
@@ -308,6 +310,9 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
         self.assertIn("acknowledgement_spoken", handle)
         self.assertIn("start_delayed_portal_acknowledgement", handle)
         self.assertIn("finish_pending_portal_turn", handle)
+        self.assertIn("wait_for_portal_worker", handle)
+        self.assertNotIn("worker.join()", handle)
+        self.assertNotIn("worker.join(1.0)", handle)
 
     def test_portal_timeout_speaks_expiry_in_open_session(self):
         conn = FakeConn()
@@ -487,6 +492,7 @@ def _install_tts_import_stubs() -> None:
     if "core.utils.output_counter" not in sys.modules:
         counter = types.ModuleType("core.utils.output_counter")
         counter.add_device_output = lambda *a, **k: None
+        counter.check_device_output_limit = lambda *a, **k: False
         sys.modules["core.utils.output_counter"] = counter
     if "core.handle.reportHandle" not in sys.modules:
         report = types.ModuleType("core.handle.reportHandle")

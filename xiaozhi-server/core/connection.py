@@ -162,6 +162,8 @@ class ConnectionHandler:
         self.cc_portal_pending = False
         self.cc_portal_turn_id = None
         self.cc_open_speech = False
+        self.cc_speech_generation = 0
+        self.cc_portal_speech_generation = None
 
         self.timeout_seconds = (
             int(self.config.get("close_connection_no_voice_time", 120)) + 60
