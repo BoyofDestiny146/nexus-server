@@ -15,8 +15,11 @@ from .settings import settings
 log = logging.getLogger("xiaozhi_control")
 
 _TIMEOUT_S = 2.0
-# Internal speak waits for owned transmission. Firmware has no playback ack.
-_SPEAK_TIMEOUT_S = 120.0
+# Speak uses distinct bounded phases. Firmware has no playback acknowledgement.
+_SPEAK_ACCEPT_TIMEOUT_S = 10.0
+_SPEAK_QUEUE_TIMEOUT_S = 20.0
+_SPEAK_TRANSMISSION_TIMEOUT_S = 120.0
+_SPEAK_TIMEOUT_S = _SPEAK_QUEUE_TIMEOUT_S + _SPEAK_TRANSMISSION_TIMEOUT_S
 
 
 def session_close_url() -> str:
@@ -108,9 +111,15 @@ async def notify_xiaozhi_speak(
         "text": text or "",
     }
     url = speak_url()
+    timeout = httpx.Timeout(
+        connect=_SPEAK_ACCEPT_TIMEOUT_S,
+        read=_SPEAK_TIMEOUT_S,
+        write=_SPEAK_ACCEPT_TIMEOUT_S,
+        pool=_SPEAK_ACCEPT_TIMEOUT_S,
+    )
     try:
         headers = {"X-Internal-Token": settings.internal_token}
-        async with httpx.AsyncClient(timeout=_SPEAK_TIMEOUT_S) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(url, json=payload, headers=headers)
         if resp.status_code != 200:
             log.warning(
@@ -123,6 +132,7 @@ async def notify_xiaozhi_speak(
                 "ok": False,
                 "spoken": 0,
                 "status": resp.status_code,
+                "retry": True,
             }
         body: Any
         try:
@@ -130,16 +140,59 @@ async def notify_xiaozhi_speak(
         except Exception:
             body = {}
         spoken = 0
+        accepted = False
+        transmitting = False
+        retry = True
         if isinstance(body, dict):
             try:
                 spoken = int(body.get("spoken") or 0)
             except (TypeError, ValueError):
                 spoken = 0
+            accepted = bool(body.get("accepted") or spoken)
+            transmitting = bool(body.get("transmitting"))
+            if "retry" in body:
+                retry = bool(body.get("retry"))
+            elif spoken or transmitting:
+                retry = False
         return {
             "attempted": True,
             "ok": bool(spoken),
             "spoken": spoken,
             "status": 200,
+            "accepted": accepted,
+            "transmitting": transmitting,
+            "retry": retry,
+        }
+    except httpx.ConnectTimeout as exc:
+        log.warning(
+            "xiaozhi speak accept timeout device=%s mac=%s err=%s",
+            device_id,
+            mac,
+            type(exc).__name__,
+        )
+        return {
+            "attempted": True,
+            "ok": False,
+            "spoken": 0,
+            "error": type(exc).__name__,
+            "accepted": False,
+            "retry": True,
+        }
+    except (httpx.ReadTimeout, httpx.TimeoutException) as exc:
+        log.warning(
+            "xiaozhi speak transmission wait timeout device=%s mac=%s err=%s",
+            device_id,
+            mac,
+            type(exc).__name__,
+        )
+        return {
+            "attempted": True,
+            "ok": False,
+            "spoken": 0,
+            "error": type(exc).__name__,
+            "accepted": True,
+            "uncertain": True,
+            "retry": False,
         }
     except Exception as exc:
         log.warning(
@@ -148,7 +201,13 @@ async def notify_xiaozhi_speak(
             mac,
             type(exc).__name__,
         )
-        return {"attempted": True, "ok": False, "spoken": 0, "error": type(exc).__name__}
+        return {
+            "attempted": True,
+            "ok": False,
+            "spoken": 0,
+            "error": type(exc).__name__,
+            "retry": True,
+        }
 
 
 def device_settings_url() -> str:

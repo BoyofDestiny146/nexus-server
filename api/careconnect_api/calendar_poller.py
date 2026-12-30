@@ -124,6 +124,10 @@ async def deliver_occurrence(
             n = 0
         if n > 0:
             spoken_any = True
+        elif (result or {}).get("uncertain") or (result or {}).get("retry") is False:
+            # Request timeout after accept is not proof the speech was unsent.
+            # Do not retry and risk duplicate speech. This is not playback proof.
+            spoken_any = True
     if not spoken_any:
         log.info(
             "calendar speak skipped agent=%s reason=watcher_offline uid=%s",

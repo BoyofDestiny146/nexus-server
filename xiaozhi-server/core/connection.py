@@ -173,6 +173,9 @@ class ConnectionHandler:
         self.cc_user_turn_active = False
         self.cc_user_turn_generation = None
         self.cc_user_turn_awaiting_reply = False
+        self.cc_intent_reply_pending = False
+        self.cc_intent_reply_generation = None
+        self.cc_speech_state_lock = None
 
         def _cc_mark_portal_speech(request_id: str, session_id: str | None = None) -> None:
             try:
@@ -1104,6 +1107,7 @@ class ConnectionHandler:
             self.llm_finish_task = False
             self.sentence_id = uuid.uuid4().hex
             speech_generation = int(generation)
+            record_speech_state(self, speech_generation, SPEECH_QUEUED)
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=self.sentence_id,
@@ -1127,7 +1131,6 @@ class ConnectionHandler:
                 )
             )
             self.llm_finish_task = True
-            record_speech_state(self, speech_generation, SPEECH_QUEUED)
             if not self._cc_owns_turn(generation):
                 return False
             if self.client_abort or self.stop_event.is_set():
@@ -1161,6 +1164,9 @@ class ConnectionHandler:
             self.sentence_id = uuid.uuid4().hex
             self.cc_open_speech = True
             self.cc_open_speech_generation = generation
+            from core.handle.portal_speech_turn import SPEECH_QUEUED, record_speech_state
+
+            record_speech_state(self, generation, SPEECH_QUEUED)
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=self.sentence_id,
@@ -1603,6 +1609,9 @@ class ConnectionHandler:
                 complete_user_reply_wait(self, chat_generation)
                 return None
             self.sentence_id = str(uuid.uuid4().hex)
+            from core.handle.portal_speech_turn import SPEECH_QUEUED, record_speech_state
+
+            record_speech_state(self, chat_generation, SPEECH_QUEUED)
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=self.sentence_id,
@@ -1611,9 +1620,6 @@ class ConnectionHandler:
                     speech_generation=chat_generation,
                 )
             )
-            from core.handle.portal_speech_turn import SPEECH_QUEUED, record_speech_state
-
-            record_speech_state(self, chat_generation, SPEECH_QUEUED)
 
         # careconnect camera: speak an immediate ack (so there's no long silence),
         # then capture + describe, post the photo into the dashboard conversation,

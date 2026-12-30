@@ -109,6 +109,7 @@ def speak_on_matching_handlers(
             outcome = wait_for_owned_transmission_sync(handler, generation)
             if outcome == SPEECH_TRANSMITTED:
                 spoken += 1
+            handler._cc_last_speak_outcome = outcome
         except Exception as exc:
             log.warning(
                 "internal speak failed device=%s err=%s",
@@ -150,6 +151,7 @@ async def speak_on_matching_handlers_async(
             outcome = await wait_for_owned_transmission(handler, generation)
             if outcome == SPEECH_TRANSMITTED:
                 spoken += 1
+            handler._cc_last_speak_outcome = outcome
         except Exception as exc:
             log.warning(
                 "internal speak failed device=%s err=%s",
@@ -195,13 +197,31 @@ async def handle_device_speak(request: web.Request) -> web.Response:
         )
 
     ws_server = request.app.get("websocket_server")
+    matched = _matching_handlers(
+        ws_server, mac=mac, device_id=device_id, session_id=None, agent_id=None
+    )
     spoken = await speak_on_matching_handlers_async(
         ws_server, mac=mac, device_id=device_id, text=text
     )
+    transmitting = False
+    accepted = bool(matched)
+    retry = spoken == 0
+    for handler in matched:
+        outcome = getattr(handler, "_cc_last_speak_outcome", None)
+        if outcome in {"queued", "dequeued", "transmitting", "uncertain"}:
+            transmitting = outcome in {"dequeued", "transmitting"}
+            accepted = True
+            retry = False
+        elif outcome == "transmitted":
+            accepted = True
+            retry = False
     return web.json_response(
         {
             "ok": True,
             "spoken": int(spoken),
             "matched": int(spoken),
+            "accepted": accepted,
+            "transmitting": transmitting,
+            "retry": retry and not accepted,
         }
     )

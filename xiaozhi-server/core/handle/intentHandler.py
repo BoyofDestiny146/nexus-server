@@ -110,66 +110,75 @@ async def process_intent_result(conn, intent_result, original_text, generation=N
                 return True
             originating_session = getattr(conn, "session_id", None)
             await send_stt_message(conn, original_text)
-            from core.handle.portal_speech_turn import originating_turn_owns
+            from core.handle.portal_speech_turn import (
+                begin_intent_reply,
+                finish_intent_reply,
+                originating_turn_owns,
+            )
 
             if not originating_turn_owns(
                 conn, originating, originating_session
             ):
                 return True
 
+            begin_intent_reply(conn, originating)
+
             # 使用executor执行函数调用和结果处理
             def process_function_call():
-                if originating is not None and not originating_turn_owns(
-                    conn, originating, originating_session
-                ):
-                    return
-                conn.dialogue.put(Message(role="user", content=original_text))
-
-                # 使用统一工具处理器处理所有工具调用
                 try:
-                    result = asyncio.run_coroutine_threadsafe(
-                        conn.func_handler.handle_llm_function_call(
-                            conn, function_call_data
-                        ),
-                        conn.loop,
-                    ).result()
-                except Exception as e:
-                    conn.logger.bind(tag=TAG).error(f"工具调用失败: {e}")
-                    result = ActionResponse(
-                        action=Action.ERROR, result=str(e), response=str(e)
-                    )
-
-                if result:
                     if originating is not None and not originating_turn_owns(
                         conn, originating, originating_session
                     ):
                         return
-                    if result.action == Action.RESPONSE:  # 直接回复前端
-                        text = result.response
-                        if text is not None:
-                            speak_txt(conn, text, generation=originating)
-                    elif result.action == Action.REQLLM:  # 调用函数后再请求llm生成回复
-                        text = result.result
-                        conn.dialogue.put(Message(role="tool", content=text))
-                        llm_result = conn.intent.replyResult(text, original_text)
-                        if llm_result is None:
-                            llm_result = text
-                        speak_txt(conn, llm_result, generation=originating)
-                    elif (
-                        result.action == Action.NOTFOUND
-                        or result.action == Action.ERROR
-                    ):
-                        text = result.result
-                        if text is not None:
-                            speak_txt(conn, text, generation=originating)
-                    elif function_name != "play_music":
-                        # For backward compatibility with original code
-                        # 获取当前最新的文本索引
-                        text = result.response
-                        if text is None:
+                    conn.dialogue.put(Message(role="user", content=original_text))
+
+                    # 使用统一工具处理器处理所有工具调用
+                    try:
+                        result = asyncio.run_coroutine_threadsafe(
+                            conn.func_handler.handle_llm_function_call(
+                                conn, function_call_data
+                            ),
+                            conn.loop,
+                        ).result()
+                    except Exception as e:
+                        conn.logger.bind(tag=TAG).error(f"工具调用失败: {e}")
+                        result = ActionResponse(
+                            action=Action.ERROR, result=str(e), response=str(e)
+                        )
+
+                    if result:
+                        if originating is not None and not originating_turn_owns(
+                            conn, originating, originating_session
+                        ):
+                            return
+                        if result.action == Action.RESPONSE:  # 直接回复前端
+                            text = result.response
+                            if text is not None:
+                                speak_txt(conn, text, generation=originating)
+                        elif result.action == Action.REQLLM:  # 调用函数后再请求llm生成回复
                             text = result.result
-                        if text is not None:
-                            speak_txt(conn, text, generation=originating)
+                            conn.dialogue.put(Message(role="tool", content=text))
+                            llm_result = conn.intent.replyResult(text, original_text)
+                            if llm_result is None:
+                                llm_result = text
+                            speak_txt(conn, llm_result, generation=originating)
+                        elif (
+                            result.action == Action.NOTFOUND
+                            or result.action == Action.ERROR
+                        ):
+                            text = result.result
+                            if text is not None:
+                                speak_txt(conn, text, generation=originating)
+                        elif function_name != "play_music":
+                            # For backward compatibility with original code
+                            # 获取当前最新的文本索引
+                            text = result.response
+                            if text is None:
+                                text = result.result
+                            if text is not None:
+                                speak_txt(conn, text, generation=originating)
+                finally:
+                    finish_intent_reply(conn, originating)
 
             # 将函数执行放在线程池中
             conn.executor.submit(process_function_call)
@@ -187,6 +196,9 @@ def speak_txt(conn, text, generation=None):
         conn, generation, getattr(conn, "session_id", None)
     ):
         return
+    from core.handle.portal_speech_turn import SPEECH_QUEUED, record_speech_state
+
+    record_speech_state(conn, generation, SPEECH_QUEUED)
     conn.tts.tts_text_queue.put(
         TTSMessageDTO(
             sentence_id=conn.sentence_id,
@@ -209,7 +221,4 @@ def speak_txt(conn, text, generation=None):
             speech_generation=generation,
         )
     )
-    from core.handle.portal_speech_turn import SPEECH_QUEUED, record_speech_state
-
-    record_speech_state(conn, generation, SPEECH_QUEUED)
     conn.dialogue.put(Message(role="assistant", content=text))

@@ -337,8 +337,13 @@ async def startToChat(conn, text):
 
     if intent_handled:
         # 如果意图已被处理，不再进行聊天
-        from core.handle.portal_speech_turn import complete_user_reply_wait
+        from core.handle.portal_speech_turn import (
+            complete_user_reply_wait,
+            intent_reply_pending,
+        )
 
+        if intent_reply_pending(conn, speech_generation):
+            return
         complete_user_reply_wait(conn, speech_generation)
         return
 
