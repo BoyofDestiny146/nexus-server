@@ -121,8 +121,19 @@ async def checkWakeupWords(conn, text):
     opus_packets, _ = audio_to_data(response.get("file_path"))
 
     conn.logger.bind(tag=TAG).info(f"播放唤醒词回复: {response.get('text')}")
-    await sendAudioMessage(conn, SentenceType.FIRST, opus_packets, response.get("text"))
-    await sendAudioMessage(conn, SentenceType.LAST, [], None)
+    from core.handle.portal_speech_turn import current_speech_generation
+
+    wakeup_generation = current_speech_generation(conn)
+    await sendAudioMessage(
+        conn,
+        SentenceType.FIRST,
+        opus_packets,
+        response.get("text"),
+        speech_generation=wakeup_generation,
+    )
+    await sendAudioMessage(
+        conn, SentenceType.LAST, [], None, speech_generation=wakeup_generation
+    )
 
     # 补充对话
     conn.dialogue.put(Message(role="assistant", content=response.get("text")))

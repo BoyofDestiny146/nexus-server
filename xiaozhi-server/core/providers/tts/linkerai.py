@@ -7,6 +7,7 @@ import requests
 import time
 from config.logger import setup_logging
 from core.utils.tts import MarkdownCleaner
+from core.handle.portal_speech_turn import enqueue_tts_audio
 from core.providers.tts.base import TTSProviderBase
 from core.utils import opus_encoder_utils, textUtils
 from core.providers.tts.dto.dto import SentenceType, ContentType, InterfaceType
@@ -46,6 +47,13 @@ class TTSProvider(TTSProviderBase):
         while not self.conn.stop_event.is_set():
             try:
                 message = self.tts_text_queue.get(timeout=1)
+                from core.handle.portal_speech_turn import mark_speech_dequeued, tts_message_owns
+
+                speech_generation = getattr(message, "speech_generation", None)
+                if not tts_message_owns(self.conn, speech_generation):
+                    continue
+                self._active_speech_generation = speech_generation
+                mark_speech_dequeued(self.conn, speech_generation)
                 if message.sentence_type == SentenceType.FIRST:
                     # 初始化参数
                     self.tts_stop_request = False
@@ -172,13 +180,13 @@ class TTSProvider(TTSProviderBase):
                         logger.bind(tag=TAG).error(
                             f"TTS请求失败: {resp.status}, {await resp.text()}"
                         )
-                        self.tts_audio_queue.put((SentenceType.LAST, [], None))
+                        enqueue_tts_audio(self, SentenceType.LAST, [], None)
                         return
 
                     self.pcm_buffer.clear()
                     opus_datas_cache = []
 
-                    self.tts_audio_queue.put((SentenceType.FIRST, [], text))
+                    enqueue_tts_audio(self, SentenceType.FIRST, [], text)
 
                     # 兼容 iter_chunked / iter_chunks / iter_any
                     async for chunk in resp.content.iter_any():
@@ -199,9 +207,7 @@ class TTSProvider(TTSProviderBase):
                             )
                             if opus:
                                 if self.segment_count < 10:  # 前10个片段直接发送
-                                    self.tts_audio_queue.put(
-                                        (SentenceType.MIDDLE, opus, None)
-                                    )
+                                    enqueue_tts_audio(self, SentenceType.MIDDLE, opus, None)
                                     self.segment_count += 1
                                 else:
                                     opus_datas_cache.extend(opus)
@@ -214,9 +220,7 @@ class TTSProvider(TTSProviderBase):
                         if opus:
                             if self.segment_count < 10:  # 前10个片段直接发送
                                 # 直接发送
-                                self.tts_audio_queue.put(
-                                    (SentenceType.MIDDLE, opus, None)
-                                )
+                                enqueue_tts_audio(self, SentenceType.MIDDLE, opus, None)
                                 self.segment_count += 1
                             else:
                                 # 后续片段缓存
@@ -225,9 +229,7 @@ class TTSProvider(TTSProviderBase):
 
                     # 如果不是前10个片段，发送缓存的数据
                     if self.segment_count >= 10 and opus_datas_cache:
-                        self.tts_audio_queue.put(
-                            (SentenceType.MIDDLE, opus_datas_cache, None)
-                        )
+                        enqueue_tts_audio(self, SentenceType.MIDDLE, opus_datas_cache, None)
 
                     # 如果是最后一段，输出音频获取完毕
                     if is_last:
@@ -235,7 +237,7 @@ class TTSProvider(TTSProviderBase):
 
         except Exception as e:
             logger.bind(tag=TAG).error(f"TTS请求异常: {e}")
-            self.tts_audio_queue.put((SentenceType.LAST, [], None))
+            enqueue_tts_audio(self, SentenceType.LAST, [], None)
 
     def to_tts(self, text: str) -> list:
         """非流式TTS处理，用于测试及保存音频文件的场景

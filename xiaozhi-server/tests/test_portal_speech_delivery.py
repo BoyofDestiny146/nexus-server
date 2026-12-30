@@ -21,11 +21,14 @@ from core.handle.portal_speech_turn import (  # noqa: E402
     CHECKING_READINGS_SPEECH,
     EXPIRED_SPEECH,
     UNAVAILABLE_SPEECH,
+    begin_new_speech_turn,
     finish_pending_portal_turn,
+    mark_owned_transmission_completed,
     new_portal_turn_id,
     session_can_speak,
     speak_completed_trigger,
     start_delayed_portal_acknowledgement,
+    tts_message_owns,
 )
 from core.providers.tts.dto.dto import ContentType, SentenceType, TTSMessageDTO  # noqa: E402
 from core.utils.tts_segment import (  # noqa: E402
@@ -63,7 +66,15 @@ class FakeTTS:
     def __init__(self) -> None:
         self.tts_text_queue: queue.Queue = queue.Queue()
 
-    def tts_one_sentence(self, conn, content_type, content_detail=None, content_file=None, sentence_id=None):
+    def tts_one_sentence(
+        self,
+        conn,
+        content_type,
+        content_detail=None,
+        content_file=None,
+        sentence_id=None,
+        speech_generation=None,
+    ):
         if content_detail and is_short_single_sentence(content_detail):
             self.tts_text_queue.put(
                 TTSMessageDTO(
@@ -71,6 +82,7 @@ class FakeTTS:
                     sentence_type=SentenceType.MIDDLE,
                     content_type=content_type,
                     content_detail=content_detail,
+                    speech_generation=speech_generation,
                 )
             )
             return
@@ -83,6 +95,7 @@ class FakeTTS:
                     sentence_type=SentenceType.MIDDLE,
                     content_type=content_type,
                     content_detail=seg,
+                    speech_generation=speech_generation,
                 )
             )
 
@@ -109,6 +122,8 @@ class FakeConn:
         self.cc_cancelled_generation = None
         self.cc_open_speech_generation = None
         self.cc_chat_generation = None
+        self.cc_last_transmitted_generation = None
+        self.cc_speech_delivery_states = {}
         self.protocol: list[tuple] = []
         self.spoken_now: list[str] = []
         self.device_state = "listening"
@@ -116,6 +131,7 @@ class FakeConn:
         self.transmitted: list[str] = []
         self.ignored_after_listen: list[str] = []
         self.playback_ack_supported = False
+        begin_new_speech_turn(self)
 
     def _drain_queue(self) -> list[TTSMessageDTO]:
         items = []
@@ -129,6 +145,9 @@ class FakeConn:
     def apply_protocol_from_queue(self) -> None:
         """Replay queued TTS markers as device-protocol state transitions."""
         for message in self._drain_queue():
+            generation = getattr(message, "speech_generation", None)
+            if not tts_message_owns(self, generation):
+                continue
             if message.sentence_type == SentenceType.FIRST:
                 self.protocol.append(("FIRST", None))
             elif message.sentence_type == SentenceType.MIDDLE and message.content_detail:
@@ -146,29 +165,43 @@ class FakeConn:
                     self.device_state = "listening"
                     self.listen_starts += 1
                     self.protocol.append(("listen_start", None))
+                    mark_owned_transmission_completed(self, generation)
 
-    def _cc_speak_now(self, text: str, log_turn: bool = True, generation: int | None = None) -> None:
-        if not text:
-            return
-        if generation is not None and int(getattr(self, "cc_speech_generation", 0) or 0) != int(generation):
-            return
+    def _cc_speak_now(self, text: str, log_turn: bool = True, generation: int | None = None) -> bool:
+        if not text or generation is None:
+            return False
+        if int(getattr(self, "cc_speech_generation", 0) or 0) != int(generation):
+            return False
         if self.client_abort or self.stop_event.is_set():
-            return
+            return False
         self.spoken_now.append(text)
         self.llm_finish_task = False
         self.sentence_id = "oneshot"
         self.tts.tts_text_queue.put(
-            TTSMessageDTO("oneshot", SentenceType.FIRST, ContentType.ACTION)
+            TTSMessageDTO(
+                "oneshot",
+                SentenceType.FIRST,
+                ContentType.ACTION,
+                speech_generation=generation,
+            )
         )
-        self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
+        self.tts.tts_one_sentence(
+            self, ContentType.TEXT, content_detail=text, speech_generation=generation
+        )
         self.tts.tts_text_queue.put(
-            TTSMessageDTO("oneshot", SentenceType.LAST, ContentType.ACTION)
+            TTSMessageDTO(
+                "oneshot",
+                SentenceType.LAST,
+                ContentType.ACTION,
+                speech_generation=generation,
+            )
         )
         self.llm_finish_task = True
         self.apply_protocol_from_queue()
+        return True
 
     def _cc_begin_open_speech(self, generation: int | None = None) -> bool:
-        if generation is not None and int(getattr(self, "cc_speech_generation", 0) or 0) != int(generation):
+        if generation is None or int(getattr(self, "cc_speech_generation", 0) or 0) != int(generation):
             return False
         if self.client_abort or self.stop_event.is_set():
             return False
@@ -177,34 +210,52 @@ class FakeConn:
         self.sentence_id = "open"
         self.cc_open_speech = True
         self.tts.tts_text_queue.put(
-            TTSMessageDTO("open", SentenceType.FIRST, ContentType.ACTION)
+            TTSMessageDTO(
+                "open",
+                SentenceType.FIRST,
+                ContentType.ACTION,
+                speech_generation=generation,
+            )
         )
         return True
 
-    def _cc_speak_open_segment(self, text: str, log_turn: bool = True, generation: int | None = None) -> None:
-        if generation is not None and int(getattr(self, "cc_speech_generation", 0) or 0) != int(generation):
-            return
+    def _cc_speak_open_segment(self, text: str, log_turn: bool = True, generation: int | None = None) -> bool:
+        if generation is None or int(getattr(self, "cc_speech_generation", 0) or 0) != int(generation):
+            return False
         if not text or not self.cc_open_speech or self.client_abort or self.stop_event.is_set():
-            return
-        self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
+            return False
+        self.tts.tts_one_sentence(
+            self, ContentType.TEXT, content_detail=text, speech_generation=generation
+        )
         self.apply_protocol_from_queue()
+        return True
 
-    def _cc_finish_open_speech(self, generation: int | None = None) -> None:
+    def _cc_finish_open_speech(self, generation: int | None = None) -> bool:
         open_generation = getattr(self, "cc_open_speech_generation", None)
-        if generation is not None and open_generation is not None and int(generation) != int(open_generation):
-            return
+        if generation is None:
+            generation = open_generation
+        if generation is None or (
+            open_generation is not None and int(generation) != int(open_generation)
+        ):
+            return False
         if not self.cc_open_speech:
-            return
+            return False
         if self.client_abort or self.stop_event.is_set():
             self.cc_open_speech = False
             self.llm_finish_task = True
-            return
+            return False
         self.llm_finish_task = True
         self.tts.tts_text_queue.put(
-            TTSMessageDTO("open", SentenceType.LAST, ContentType.ACTION)
+            TTSMessageDTO(
+                "open",
+                SentenceType.LAST,
+                ContentType.ACTION,
+                speech_generation=generation,
+            )
         )
         self.cc_open_speech = False
         self.apply_protocol_from_queue()
+        return True
 
     def abort(self) -> None:
         self.client_abort = True
@@ -245,7 +296,7 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
             "spokenResponse": OXYGEN_ANSWER,
             "conversationalPortal": True,
         }
-        run(speak_completed_trigger(conn, "What's my current oxygen level?", trigger, fake_send_stt))
+        run(speak_completed_trigger(conn, "What's my current oxygen level?", trigger, fake_send_stt, generation=conn.cc_speech_generation))
         self.assertEqual(conn.protocol[0], ("stt", "What's my current oxygen level?"))
         self.assertEqual(conn.protocol[1], ("tts_start", None))
         self.assertIn(("MIDDLE", OXYGEN_ANSWER), conn.protocol)
@@ -259,7 +310,8 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
         turn_id = new_portal_turn_id()
         started = run(
             start_delayed_portal_acknowledgement(
-                conn, "What's my current oxygen level?", turn_id, fake_send_stt
+                conn, "What's my current oxygen level?", turn_id, fake_send_stt,
+                generation=conn.cc_speech_generation,
             )
         )
         self.assertTrue(started)
@@ -271,7 +323,7 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
         self.assertEqual(conn.listen_starts, 1)
 
         trigger = {"handled": True, "spokenResponse": OXYGEN_ANSWER}
-        owned = run(finish_pending_portal_turn(conn, turn_id, trigger, True))
+        owned = run(finish_pending_portal_turn(conn, turn_id, trigger, True, generation=conn.cc_speech_generation))
         self.assertTrue(owned)
         self.assertIn(("MIDDLE", OXYGEN_ANSWER), conn.protocol)
         stop_indexes = [i for i, item in enumerate(conn.protocol) if item[0] == "tts_stop"]
@@ -290,7 +342,7 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
         self.assertTrue(is_short_complete_sentence(OXYGEN_ANSWER))
         conn = FakeConn()
         trigger = {"handled": True, "spokenResponse": OXYGEN_ANSWER}
-        run(speak_completed_trigger(conn, "What's my current oxygen level?", trigger, fake_send_stt))
+        run(speak_completed_trigger(conn, "What's my current oxygen level?", trigger, fake_send_stt, generation=conn.cc_speech_generation))
         middle = [text for kind, text in conn.protocol if kind == "MIDDLE"]
         self.assertEqual(middle, [OXYGEN_ANSWER])
         self.assertNotIn("taken this morning", middle)
@@ -299,7 +351,7 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
         self.assertFalse(is_short_single_sentence(MULTI_SENTENCE))
         conn = FakeConn()
         trigger = {"handled": True, "spokenResponse": MULTI_SENTENCE}
-        run(speak_completed_trigger(conn, "What's my oxygen?", trigger, fake_send_stt))
+        run(speak_completed_trigger(conn, "What's my oxygen?", trigger, fake_send_stt, generation=conn.cc_speech_generation))
         middle = [text for kind, text in conn.protocol if kind == "MIDDLE" and text and text.strip() not in {".", ""}]
         self.assertGreaterEqual(len(middle), 2)
         self.assertTrue(any("95 percent" in (text or "") for text in middle))
@@ -312,7 +364,7 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
             "spokenResponse": "Your latest blood oxygen is 95 percent.",
             "conversationalPortal": False,
         }
-        run(speak_completed_trigger(conn, "blood oxygen", trigger, fake_send_stt))
+        run(speak_completed_trigger(conn, "blood oxygen", trigger, fake_send_stt, generation=conn.cc_speech_generation))
         self.assertFalse(conn.cc_portal_pending)
         self.assertNotIn(("MIDDLE", CHECKING_READINGS_SPEECH), conn.protocol)
         self.assertEqual(conn.spoken_now, ["Your latest blood oxygen is 95 percent."])
@@ -333,17 +385,17 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
     def test_portal_timeout_speaks_expiry_in_open_session(self):
         conn = FakeConn()
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         trigger = {"handled": True, "spokenResponse": EXPIRED_SPEECH}
-        run(finish_pending_portal_turn(conn, turn_id, trigger, True))
+        run(finish_pending_portal_turn(conn, turn_id, trigger, True, generation=conn.cc_speech_generation))
         self.assertIn(("MIDDLE", EXPIRED_SPEECH), conn.protocol)
         self.assertEqual(conn.device_state, "listening")
 
     def test_unavailable_response_finishes_session(self):
         conn = FakeConn()
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt))
-        run(finish_pending_portal_turn(conn, turn_id, None, True))
+        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt, generation=conn.cc_speech_generation))
+        run(finish_pending_portal_turn(conn, turn_id, None, True, generation=conn.cc_speech_generation))
         self.assertIn(("MIDDLE", UNAVAILABLE_SPEECH), conn.protocol)
         self.assertEqual(conn.device_state, "listening")
 
@@ -355,9 +407,9 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
 
         conn._cc_speak_open_segment = boom  # type: ignore[method-assign]
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         trigger = {"handled": True, "spokenResponse": OXYGEN_ANSWER}
-        run(finish_pending_portal_turn(conn, turn_id, trigger, True))
+        run(finish_pending_portal_turn(conn, turn_id, trigger, True, generation=conn.cc_speech_generation))
         self.assertIn(("tts_stop", None), conn.protocol)
         self.assertEqual(conn.device_state, "listening")
         self.assertFalse(conn.cc_portal_pending)
@@ -365,10 +417,10 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
     def test_device_disconnect_rejects_late_answer(self):
         conn = FakeConn()
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         conn.disconnect()
         trigger = {"handled": True, "spokenResponse": OXYGEN_ANSWER}
-        run(finish_pending_portal_turn(conn, turn_id, trigger, True))
+        run(finish_pending_portal_turn(conn, turn_id, trigger, True, generation=conn.cc_speech_generation))
         middle = [text for kind, text in conn.protocol if kind == "MIDDLE"]
         self.assertNotIn(OXYGEN_ANSWER, middle)
         self.assertFalse(session_can_speak(conn))
@@ -376,10 +428,10 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
     def test_user_interruption_cancels_pending_answer(self):
         conn = FakeConn()
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         conn.abort()
         trigger = {"handled": True, "spokenResponse": OXYGEN_ANSWER}
-        run(finish_pending_portal_turn(conn, turn_id, trigger, True))
+        run(finish_pending_portal_turn(conn, turn_id, trigger, True, generation=conn.cc_speech_generation))
         middle = [text for kind, text in conn.protocol if kind == "MIDDLE"]
         self.assertNotIn(OXYGEN_ANSWER, middle)
         self.assertIn(("tts_stop", "abort"), conn.protocol)
@@ -387,25 +439,25 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
     def test_late_response_after_cancelled_turn_is_rejected(self):
         conn = FakeConn()
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         conn.abort()
         conn.client_abort = False
         conn.device_state = "listening"
         trigger = {"handled": True, "spokenResponse": OXYGEN_ANSWER}
-        run(finish_pending_portal_turn(conn, turn_id, trigger, True))
+        run(finish_pending_portal_turn(conn, turn_id, trigger, True, generation=conn.cc_speech_generation))
         self.assertNotIn(OXYGEN_ANSWER, conn.transmitted)
 
     def test_no_duplicate_speech_when_portal_marks_duplicate(self):
         conn = FakeConn()
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         trigger = {
             "handled": True,
             "spokenResponse": OXYGEN_ANSWER,
             "duplicateSpeech": True,
             "speak": False,
         }
-        run(finish_pending_portal_turn(conn, turn_id, trigger, True))
+        run(finish_pending_portal_turn(conn, turn_id, trigger, True, generation=conn.cc_speech_generation))
         middle = [text for kind, text in conn.protocol if kind == "MIDDLE"]
         self.assertEqual(middle, [CHECKING_READINGS_SPEECH])
         self.assertEqual(conn.device_state, "listening")
@@ -413,10 +465,10 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
     def test_listening_state_restored_after_answer(self):
         conn = FakeConn()
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         self.assertEqual(conn.device_state, "speaking")
         trigger = {"handled": True, "spokenResponse": OXYGEN_ANSWER}
-        run(finish_pending_portal_turn(conn, turn_id, trigger, True))
+        run(finish_pending_portal_turn(conn, turn_id, trigger, True, generation=conn.cc_speech_generation))
         self.assertEqual(conn.protocol[-1], ("listen_start", None))
         self.assertEqual(conn.device_state, "listening")
         self.assertFalse(conn.client_is_speaking)
@@ -440,7 +492,7 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
             "command": "revel_show",
             "conversationalPortal": False,
         }
-        run(speak_completed_trigger(conn, "What's the weather outside?", trigger, fake_send_stt))
+        run(speak_completed_trigger(conn, "What's the weather outside?", trigger, fake_send_stt, generation=conn.cc_speech_generation))
         self.assertEqual(conn.spoken_now, [SIGNAGE_OK])
         self.assertNotIn(("MIDDLE", CHECKING_READINGS_SPEECH), conn.protocol)
         self.assertEqual(conn.device_state, "listening")
@@ -460,7 +512,7 @@ class PortalSpeechDeliveryTest(unittest.TestCase):
     def test_tts_start_precedes_acknowledgement_audio(self):
         conn = FakeConn()
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, "What's my oxygen?", turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         start_index = conn.protocol.index(("tts_start", None))
         ack_index = conn.protocol.index(("MIDDLE", CHECKING_READINGS_SPEECH))
         self.assertLess(start_index, ack_index)

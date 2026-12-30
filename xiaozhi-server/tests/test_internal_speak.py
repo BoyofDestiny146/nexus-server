@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
 from core.api.speak_handler import (  # noqa: E402
     handle_device_speak,
     speak_on_matching_handlers,
+    speak_on_matching_handlers_async,
 )
 
 
@@ -30,18 +31,59 @@ SPOKEN = (
 )
 
 
+class FakeStopEvent:
+    def is_set(self) -> bool:
+        return False
+
+
+class FakeWebSocket:
+    closed = False
+
+
 class FakeHandler:
     def __init__(self, device_id: str, *, fail: bool = False):
         self.device_id = device_id
         self.spoken: list[str] = []
         self.log_turns: list[bool] = []
         self.fail = fail
+        self.session_id = "sess-internal"
+        self.cc_speech_generation = 0
+        self.cc_speech_session_id = self.session_id
+        self.cc_cancelled_generation = None
+        self.cc_last_transmitted_generation = None
+        self.cc_speech_delivery_states = {}
+        self.client_abort = False
+        self.client_is_speaking = False
+        self.cc_open_speech = False
+        self.cc_portal_pending = False
+        self.stop_event = FakeStopEvent()
+        self.websocket = FakeWebSocket()
 
-    def _cc_speak_now(self, text: str, log_turn: bool = True):
+    def _cc_begin_server_speech(self):
+        from core.handle.portal_speech_turn import begin_server_speech_turn
+
+        return begin_server_speech_turn(self)
+
+    def _cc_speak_now(self, text: str, log_turn: bool = True, generation: int | None = None):
         if self.fail:
             raise RuntimeError("tts down")
+        if generation is None:
+            return False
         self.spoken.append(text)
         self.log_turns.append(log_turn)
+        from core.handle.portal_speech_turn import mark_owned_transmission_completed
+
+        mark_owned_transmission_completed(self, generation)
+        return True
+
+
+class QueuedOnlyHandler(FakeHandler):
+    def _cc_speak_now(self, text: str, log_turn: bool = True, generation: int | None = None):
+        if generation is None:
+            return False
+        self.spoken.append(text)
+        self.log_turns.append(log_turn)
+        return True
 
 
 class FakeServer:
@@ -140,10 +182,44 @@ def test_speak_stays_on_originating_session_and_agent():
     assert other.spoken == []
 
 
+def test_queued_internal_speech_dropped_by_later_turn_is_not_spoken():
+    from core.handle.portal_speech_turn import begin_new_speech_turn
+
+    target = QueuedOnlyHandler("e0:72:a1:db:36:40")
+    server = FakeServer([target])
+
+    original_queue = target._cc_speak_now
+
+    def queue_then_supersede(text, log_turn=True, generation=None):
+        queued = original_queue(text, log_turn=log_turn, generation=generation)
+        begin_new_speech_turn(target)
+        return queued
+
+    target._cc_speak_now = queue_then_supersede  # type: ignore[method-assign]
+    spoken = speak_on_matching_handlers(
+        server,
+        mac="e0:72:a1:db:36:40",
+        device_id=None,
+        text="Please take your medicine.",
+    )
+    assert spoken == 0
+    assert target.spoken == ["Please take your medicine."]
+
+
 def test_speak_uses_cc_speak_now_not_reminder_wrapper():
     src = inspect.getsource(speak_on_matching_handlers)
-    assert "_cc_speak_now" in src
-    assert "log_turn=False" in src
+    queue_src = inspect.getsource(
+        __import__("core.api.speak_handler", fromlist=["_queue_server_speech"])._queue_server_speech
+    )
+    assert "_queue_server_speech" in src
+    assert "_cc_speak_now" in queue_src
+    assert "log_turn=False" in queue_src
+    assert "wait_for_owned_transmission_sync" in src
+    assert "_cc_begin_server_speech" in queue_src
+    async_src = inspect.getsource(speak_on_matching_handlers_async)
+    assert "wait_for_owned_transmission" in async_src
+    http_handler_src = inspect.getsource(handle_device_speak)
+    assert "speak_on_matching_handlers_async" in http_handler_src
     assert "This is your reminder" not in src
     tree = ast.parse(Path(ROOT / "core/api/speak_handler.py").read_text())
     dumped = ast.dump(tree)

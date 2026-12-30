@@ -22,6 +22,17 @@ EXPIRED_SPEECH = "That portal request expired before the answer arrived."
 PORTAL_ACK_DELAY_S = 1.0
 PORTAL_EVALUATE_WAIT_S = 28.0
 PORTAL_WAIT_POLL_S = 0.05
+SPEECH_TRANSMISSION_WAIT_S = 20.0
+SPEECH_TRANSMISSION_POLL_S = 0.05
+
+SPEECH_QUEUED = "queued"
+SPEECH_DEQUEUED = "dequeued"
+SPEECH_TRANSMITTING = "transmitting"
+SPEECH_TRANSMITTED = "transmitted"
+SPEECH_CANCELLED = "cancelled"
+SPEECH_SUPERSEDED = "superseded"
+SPEECH_FAILED = "failed"
+SPEECH_UNCERTAIN = "uncertain"
 
 SendStt = Callable[[Any, str], Awaitable[None]]
 
@@ -65,12 +76,16 @@ def originating_turn_owns(
 
 
 def tts_message_owns(conn: Any, message_generation: int | None) -> bool:
-    """Drop queued speech that belongs to a superseded originating turn."""
+    """Drop queued speech that belongs to a superseded originating turn.
+
+    Missing generation fails closed. Every CareConnect, Portal, music, bind-code,
+    and wakeup producer must stamp the owning generation.
+    """
     if message_generation is None:
-        return True
+        return False
     current = getattr(conn, "cc_speech_generation", None)
     if current is None:
-        return True
+        return False
     if int(current) != int(message_generation):
         return False
     originating_session = getattr(conn, "cc_speech_session_id", None)
@@ -79,12 +94,182 @@ def tts_message_owns(conn: Any, message_generation: int | None) -> bool:
     return True
 
 
+def current_speech_generation(conn: Any) -> int | None:
+    current = getattr(conn, "cc_speech_generation", None)
+    if current is None:
+        return None
+    return int(current)
+
+
+def record_speech_state(conn: Any, generation: int | None, state: str) -> None:
+    if generation is None:
+        return
+    states = getattr(conn, "cc_speech_delivery_states", None)
+    if not isinstance(states, dict):
+        states = {}
+        conn.cc_speech_delivery_states = states
+    states[int(generation)] = state
+
+
+def speech_delivery_state(conn: Any, generation: int | None) -> str | None:
+    if generation is None:
+        return None
+    states = getattr(conn, "cc_speech_delivery_states", None)
+    if not isinstance(states, dict):
+        return None
+    return states.get(int(generation))
+
+
+def mark_speech_dequeued(conn: Any, generation: int | None) -> None:
+    if tts_message_owns(conn, generation):
+        record_speech_state(conn, generation, SPEECH_DEQUEUED)
+
+
+def mark_speech_transmitting(conn: Any, generation: int | None) -> None:
+    if tts_message_owns(conn, generation):
+        record_speech_state(conn, generation, SPEECH_TRANSMITTING)
+
+
+def mark_owned_transmission_completed(conn: Any, generation: int | None) -> None:
+    """Record owned LAST transmission. This is not physical playback."""
+    if generation is None or not tts_message_owns(conn, generation):
+        return
+    conn.cc_last_transmitted_generation = int(generation)
+    record_speech_state(conn, generation, SPEECH_TRANSMITTED)
+
+
+def owned_transmission_completed(conn: Any, generation: int | None) -> bool:
+    if generation is None:
+        return False
+    transmitted = getattr(conn, "cc_last_transmitted_generation", None)
+    return transmitted is not None and int(transmitted) == int(generation)
+
+
+def speech_transmission_outcome(conn: Any, generation: int | None) -> str:
+    if generation is None:
+        return SPEECH_FAILED
+    if owned_transmission_completed(conn, generation):
+        return SPEECH_TRANSMITTED
+    cancelled = getattr(conn, "cc_cancelled_generation", None)
+    if cancelled is not None and int(cancelled) == int(generation):
+        return SPEECH_CANCELLED
+    if getattr(conn, "client_abort", False) and not tts_message_owns(conn, generation):
+        return SPEECH_CANCELLED
+    if not session_can_speak(conn) and not owned_transmission_completed(conn, generation):
+        if getattr(conn, "stop_event", None) is not None and conn.stop_event.is_set():
+            return SPEECH_FAILED
+        websocket = getattr(conn, "websocket", None)
+        if websocket is None or getattr(websocket, "closed", False):
+            return SPEECH_FAILED
+    if not tts_message_owns(conn, generation):
+        return SPEECH_SUPERSEDED
+    current_state = speech_delivery_state(conn, generation)
+    if current_state in {SPEECH_QUEUED, SPEECH_DEQUEUED, SPEECH_TRANSMITTING}:
+        return current_state
+    return SPEECH_QUEUED
+
+
+def wait_for_owned_transmission_sync(
+    conn: Any,
+    generation: int | None,
+    timeout_s: float = SPEECH_TRANSMISSION_WAIT_S,
+    poll_s: float = SPEECH_TRANSMISSION_POLL_S,
+) -> str:
+    """Wait until owned LAST is transmitted, or the turn fails.
+
+    Completed transmission is not proof of physical playback.
+    """
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    while True:
+        outcome = speech_transmission_outcome(conn, generation)
+        if outcome in {
+            SPEECH_TRANSMITTED,
+            SPEECH_CANCELLED,
+            SPEECH_SUPERSEDED,
+            SPEECH_FAILED,
+        }:
+            record_speech_state(conn, generation, outcome)
+            return outcome
+        if time.monotonic() >= deadline:
+            record_speech_state(conn, generation, SPEECH_UNCERTAIN)
+            return SPEECH_UNCERTAIN
+        time.sleep(min(max(0.01, float(poll_s)), max(0.0, deadline - time.monotonic())))
+
+
+async def wait_for_owned_transmission(
+    conn: Any,
+    generation: int | None,
+    timeout_s: float = SPEECH_TRANSMISSION_WAIT_S,
+    poll_s: float = SPEECH_TRANSMISSION_POLL_S,
+) -> str:
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    while True:
+        outcome = speech_transmission_outcome(conn, generation)
+        if outcome in {
+            SPEECH_TRANSMITTED,
+            SPEECH_CANCELLED,
+            SPEECH_SUPERSEDED,
+            SPEECH_FAILED,
+        }:
+            record_speech_state(conn, generation, outcome)
+            return outcome
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            record_speech_state(conn, generation, SPEECH_UNCERTAIN)
+            return SPEECH_UNCERTAIN
+        await asyncio.sleep(min(max(0.01, float(poll_s)), remaining))
+
+
+def server_speech_blocked(conn: Any) -> bool:
+    """Refuse server-initiated speech while a user or Portal turn owns the device."""
+    if not session_can_speak(conn):
+        return True
+    if getattr(conn, "client_is_speaking", False):
+        return True
+    if getattr(conn, "cc_open_speech", False) or getattr(conn, "cc_portal_pending", False):
+        return True
+    return False
+
+
+def begin_server_speech_turn(conn: Any) -> int | None:
+    """Start an independent server speech generation. Do not inherit a user turn."""
+    if server_speech_blocked(conn):
+        return None
+    generation = begin_new_speech_turn(conn)
+    record_speech_state(conn, generation, SPEECH_QUEUED)
+    return generation
+
+
+def enqueue_tts_audio(
+    tts: Any,
+    sentence_type: Any,
+    audio_datas: Any,
+    text: Any,
+    speech_generation: int | None = None,
+) -> None:
+    generation = speech_generation
+    if generation is None:
+        generation = getattr(tts, "_active_speech_generation", None)
+    tts.tts_audio_queue.put((sentence_type, audio_datas, text, generation))
+
+
+def unpack_tts_audio(item: Any) -> tuple[Any, Any, Any, int | None]:
+    if isinstance(item, tuple) and len(item) >= 4:
+        return item[0], item[1], item[2], item[3]
+    if isinstance(item, tuple) and len(item) == 3:
+        return item[0], item[1], item[2], None
+    raise ValueError("invalid tts audio queue item")
+
+
 def begin_new_speech_turn(conn: Any) -> int:
     """Start a new user turn. Leftover abort from a previous conversation is obsolete.
 
     A cancellation that belongs to this new turn will set client_abort again after
     this boundary. Do not call this to recover a cancelled current turn.
     """
+    previous = getattr(conn, "cc_speech_generation", None)
+    if previous is not None and not owned_transmission_completed(conn, previous):
+        record_speech_state(conn, previous, SPEECH_SUPERSEDED)
     conn.client_abort = False
     generation = int(getattr(conn, "cc_speech_generation", 0) or 0) + 1
     conn.cc_speech_generation = generation
@@ -100,6 +285,7 @@ def cancel_speech_turn(conn: Any) -> None:
     cancelled = int(getattr(conn, "cc_speech_generation", 0) or 0)
     conn.client_abort = True
     conn.cc_cancelled_generation = cancelled
+    record_speech_state(conn, cancelled, SPEECH_CANCELLED)
     conn.cc_speech_generation = cancelled + 1
     clear_portal_turn(conn)
 
@@ -201,52 +387,61 @@ def portal_answer_text(trigger: dict | None, acknowledgement_spoken: bool) -> st
     return str(spoken)
 
 
-def _speak_now(conn: Any, text: str, log_turn: bool = True, generation: int | None = None) -> None:
+def _speak_now(conn: Any, text: str, log_turn: bool = True, generation: int | None = None) -> bool:
     speak = getattr(conn, "_cc_speak_now", None)
-    if text and callable(speak):
-        try:
-            speak(text, log_turn=log_turn, generation=generation)
-        except TypeError:
-            speak(text, log_turn=log_turn)
+    if not text or not callable(speak) or generation is None:
+        return False
+    try:
+        result = speak(text, log_turn=log_turn, generation=generation)
+    except TypeError:
+        return False
+    except Exception:
+        return False
+    return result is not False
 
 
 def _begin_open_speech(conn: Any, generation: int | None = None) -> bool:
     begin = getattr(conn, "_cc_begin_open_speech", None)
-    if callable(begin):
-        try:
-            return bool(begin(generation=generation))
-        except TypeError:
-            return bool(begin())
-    return False
+    if not callable(begin) or generation is None:
+        return False
+    try:
+        return bool(begin(generation=generation))
+    except TypeError:
+        return False
 
 
 def _speak_open_segment(
     conn: Any, text: str, log_turn: bool = True, generation: int | None = None
-) -> None:
+) -> bool:
     speak = getattr(conn, "_cc_speak_open_segment", None)
-    if text and callable(speak):
-        try:
-            speak(text, log_turn=log_turn, generation=generation)
-        except TypeError:
-            speak(text, log_turn=log_turn)
+    if not text or not callable(speak) or generation is None:
+        return False
+    try:
+        result = speak(text, log_turn=log_turn, generation=generation)
+    except TypeError:
+        return False
+    except Exception:
+        return False
+    return result is not False
 
 
-def _finish_open_speech(conn: Any, generation: int | None = None) -> None:
+def _finish_open_speech(conn: Any, generation: int | None = None) -> bool:
     finish = getattr(conn, "_cc_finish_open_speech", None)
-    if callable(finish):
-        try:
-            finish(generation=generation)
-        except TypeError:
-            finish()
+    if not callable(finish) or generation is None:
+        return False
+    try:
+        result = finish(generation=generation)
+    except TypeError:
+        return False
+    except Exception:
+        return False
+    return result is not False
 
 
 def _capture_originating_turn(conn: Any, generation: int | None) -> tuple[int | None, str | None]:
-    originating = generation
-    if originating is None:
-        current = getattr(conn, "cc_speech_generation", None)
-        originating = int(current) if current is not None else None
+    """Keep the submitted originating generation. Do not adopt a newer shared value."""
     session_id = getattr(conn, "session_id", None)
-    return originating, session_id
+    return generation, session_id
 
 
 async def start_delayed_portal_acknowledgement(
@@ -262,7 +457,7 @@ async def start_delayed_portal_acknowledgement(
     until the Portal answer arrives or the session is cancelled.
     """
     originating, session_id = _capture_originating_turn(conn, generation)
-    if not originating_turn_owns(conn, originating, session_id):
+    if originating is None or not originating_turn_owns(conn, originating, session_id):
         return False
     await send_stt_message(conn, chat_text)
     if not originating_turn_owns(conn, originating, session_id):
@@ -304,7 +499,7 @@ async def finish_pending_portal_turn(
     if open_generation is not None and originating is not None and int(open_generation) != int(originating):
         return False
 
-    if not pending_portal_turn_valid(conn, turn_id) or not originating_turn_owns(
+    if originating is None or not pending_portal_turn_valid(conn, turn_id) or not originating_turn_owns(
         conn, originating, session_id
     ):
         # Cancelled, interrupted, disconnected, or superseded: do not speak.
@@ -315,19 +510,23 @@ async def finish_pending_portal_turn(
         return True
 
     spoken = portal_answer_text(trigger, acknowledgement_spoken)
+    queued = True
     try:
         if spoken:
-            _speak_open_segment(conn, spoken, log_turn=True, generation=originating)
+            queued = _speak_open_segment(conn, spoken, log_turn=True, generation=originating)
     except Exception:
-        pass
+        queued = False
+    finished = False
     try:
-        _finish_open_speech(conn, originating)
+        finished = _finish_open_speech(conn, originating)
     except Exception:
-        pass
+        finished = False
     if getattr(conn, "cc_portal_turn_id", None) == turn_id:
         clear_portal_turn(conn)
-    if spoken and trigger and isinstance(trigger, dict):
-        _mark_portal_speech_if_owned(conn, trigger, originating, session_id)
+    if spoken and queued and finished and trigger and isinstance(trigger, dict):
+        outcome = await wait_for_owned_transmission(conn, originating)
+        if outcome == SPEECH_TRANSMITTED:
+            _mark_portal_speech_if_owned(conn, trigger, originating, session_id)
     return True
 
 
@@ -341,7 +540,7 @@ async def speak_completed_trigger(
 ) -> None:
     """Speak a completed non-pending trigger with the existing one-shot session."""
     originating, session_id = _capture_originating_turn(conn, generation)
-    if not originating_turn_owns(conn, originating, session_id):
+    if originating is None or not originating_turn_owns(conn, originating, session_id):
         return
     await send_stt_message(conn, chat_text)
     if not originating_turn_owns(conn, originating, session_id):
@@ -355,12 +554,15 @@ async def speak_completed_trigger(
             return
         if raw == CHECKING_READINGS_SPEECH and acknowledgement_spoken:
             return
+    queued = False
     try:
-        _speak_now(conn, spoken or "Okay.", generation=originating)
+        queued = _speak_now(conn, spoken or "Okay.", generation=originating)
     except Exception:
-        pass
-    if spoken:
-        _mark_portal_speech_if_owned(conn, trigger, originating, session_id)
+        queued = False
+    if spoken and queued:
+        outcome = await wait_for_owned_transmission(conn, originating)
+        if outcome == SPEECH_TRANSMITTED:
+            _mark_portal_speech_if_owned(conn, trigger, originating, session_id)
 
 
 def _mark_portal_speech_if_owned(

@@ -166,6 +166,8 @@ def _bind_handler():
     conn.cc_speech_session_id = conn.session_id
     conn.cc_cancelled_generation = None
     conn.cc_chat_generation = None
+    conn.cc_last_transmitted_generation = None
+    conn.cc_speech_delivery_states = {}
     conn.cc_response_length = "brief"
     conn.cc_portal_pending = False
     conn.cc_open_speech = False
@@ -268,6 +270,7 @@ class InChatSpeechOwnershipTest(unittest.TestCase):
         older = begin_new_speech_turn(conn)
         begin_new_speech_turn(conn)
         self.assertFalse(tts_message_owns(conn, older))
+        self.assertFalse(tts_message_owns(conn, None))
         self.assertTrue(tts_message_owns(conn, conn.cc_speech_generation))
 
 
@@ -291,7 +294,10 @@ class ReminderDeliveryTest(unittest.TestCase):
         cancel_speech_turn(conn)
         claimed = self.reminders.claim_reminder("agent-a", rec["id"])
         self.assertTrue(claimed)
-        spoken = conn._cc_speak_now("This is your reminder to take your medicine.")
+        spoken = conn._cc_speak_now(
+            "This is your reminder to take your medicine.",
+            generation=conn.cc_speech_generation,
+        )
         self.assertFalse(spoken)
         if spoken and not conn.client_abort:
             self.reminders.mark_fired("agent-a", rec["id"])
@@ -302,12 +308,19 @@ class ReminderDeliveryTest(unittest.TestCase):
         self.assertFalse(due[0].get("fired"))
 
     def test_successful_queue_marks_fired_without_claiming_playback(self):
+        from core.handle.portal_speech_turn import mark_owned_transmission_completed
+
         rec = self.reminders.add_reminder("agent-a", "drink water", int(time.time()) - 5)
         conn = _bind_handler()
-        begin_new_speech_turn(conn)
+        generation = begin_new_speech_turn(conn)
         self.assertTrue(self.reminders.claim_reminder("agent-a", rec["id"]))
-        spoken = conn._cc_speak_now("This is your reminder to drink water.")
+        spoken = conn._cc_speak_now(
+            "This is your reminder to drink water.",
+            generation=generation,
+        )
         self.assertTrue(spoken)
+        self.assertEqual([item["id"] for item in self.reminders.due_reminders("agent-a")], [])
+        mark_owned_transmission_completed(conn, generation)
         self.reminders.mark_fired("agent-a", rec["id"])
         self.assertEqual(self.reminders.due_reminders("agent-a"), [])
         source = (ROOT / "core" / "connection.py").read_text()
@@ -315,7 +328,9 @@ class ReminderDeliveryTest(unittest.TestCase):
         loop = loop.split("\n    def ", 1)[0]
         self.assertIn("claim_reminder", loop)
         self.assertIn("release_reminder_claim", loop)
-        self.assertIn("if spoken and not self.client_abort", loop)
+        self.assertIn("wait_for_owned_transmission", loop)
+        self.assertIn("_cc_begin_server_speech", loop)
+        self.assertNotIn("if spoken and not self.client_abort", loop)
 
     def test_duplicate_claim_prevents_second_delivery(self):
         rec = self.reminders.add_reminder("agent-a", "stretch", int(time.time()) - 5)

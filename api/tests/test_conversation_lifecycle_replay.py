@@ -347,6 +347,134 @@ async def test_live_unheard_replay_stops_after_execution_disable(
         session_id="s-live",
         prior_spoken=None,
         request_id=request_id,
+        device_mac=MAC,
     )
     assert replay["speak"] is False
     assert replay.get("reason") == "authorization_changed"
+
+
+@pytest.mark.asyncio
+async def test_missing_adapter_marker_does_not_skip_live_replay_checks(
+    db_session: AsyncSession, admin_token: str, monkeypatch
+):
+    _ = admin_token
+    monkeypatch.setenv("BRIDGINGCARE_PORTAL_INFORMATION_EXECUTE_ENABLED", "true")
+    db_session.add(
+        CcPortalInformationRequest(
+            request_id="pir-unmarked",
+            correlation_id="corr-unmarked",
+            authorized_resident_id=SOLID,
+            agent_id=SOLID,
+            agent_type="solid",
+            conversation_session_id="s-unmarked",
+            information_type="latest_sensor_measurement",
+            account_id=ACCOUNT_A,
+            client_id=CLIENT_A,
+            companion_id=MAC,
+            status="completed",
+            spoken_text="Your latest recorded heart rate is 72 beats per minute.",
+            speech_delivered=0,
+            expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5),
+            response_json='{"status":"ok"}',
+        )
+    )
+    await db_session.commit()
+    replay = await replay_or_suppress_duplicate(
+        db_session,
+        agent_id=SOLID,
+        session_id="s-unmarked",
+        prior_spoken=None,
+        request_id="pir-unmarked",
+        device_mac=MAC,
+    )
+    assert replay["speak"] is False
+    assert replay.get("reason") == "authorization_changed"
+
+
+@pytest.mark.asyncio
+async def test_designated_device_replay_uses_speaking_mac(
+    db_session: AsyncSession, admin_token: str, monkeypatch
+):
+    _ = admin_token
+
+    class _Mapped:
+        account_id = ACCOUNT_A
+        client_id = CLIENT_A
+        companion_id = MAC
+
+    async def _resolve(db, agent_id, device_mac=None):
+        if device_mac != MAC:
+            return None, "association_device_mismatch"
+        return _Mapped(), None
+
+    monkeypatch.setattr(
+        "careconnect_api.portal_information_request.fresh_resolve_portal_mapping",
+        _resolve,
+    )
+    db_session.add(
+        CcPortalInformationRequest(
+            request_id="pir-designated",
+            correlation_id="corr-designated",
+            authorized_resident_id=SOLID,
+            agent_id=SOLID,
+            agent_type="solid",
+            conversation_session_id="s-designated",
+            information_type="latest_sensor_measurement",
+            account_id=ACCOUNT_A,
+            client_id=CLIENT_A,
+            companion_id=MAC,
+            status="completed",
+            spoken_text="Your latest recorded heart rate is 72 beats per minute.",
+            speech_delivered=0,
+            expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5),
+            response_json='{"_nexusAdapter":"mock"}',
+        )
+    )
+    await db_session.commit()
+    missing_mac = await replay_or_suppress_duplicate(
+        db_session,
+        agent_id=SOLID,
+        session_id="s-designated",
+        prior_spoken=None,
+        request_id="pir-designated",
+    )
+    assert missing_mac["speak"] is False
+    replay = await replay_or_suppress_duplicate(
+        db_session,
+        agent_id=SOLID,
+        session_id="s-designated",
+        prior_spoken=None,
+        request_id="pir-designated",
+        device_mac=MAC,
+    )
+    assert replay["speak"] is True
+    assert replay["reason"] == "replay_unheard"
+
+
+@pytest.mark.asyncio
+async def test_disconnected_duplicate_does_not_request_speech(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    await _assign_info_library(client, admin_token)
+    first = await evaluate_conversation_turn(
+        db_session,
+        utterance="What is my heart rate?",
+        agent_id=SOLID,
+        session_id="s-disc",
+        device_mac=MAC,
+        message_id=301,
+    )
+    assert first.get("speak") is True
+    _LAST_FIRE.clear()
+    duplicate = await evaluate_conversation_turn(
+        db_session,
+        utterance="What is my heart rate?",
+        agent_id=SOLID,
+        session_id="s-disc",
+        device_mac=MAC,
+        message_id=301,
+        session_connected=False,
+    )
+    assert duplicate.get("speak") is False
+    assert duplicate.get("reason") == "disconnected"
+    assert not duplicate.get("spokenResponse")

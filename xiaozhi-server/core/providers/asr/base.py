@@ -74,6 +74,8 @@ class ASRProviderBase(ABC):
     # 处理语音停止
     async def handle_voice_stop(self, conn, asr_audio_task: List[bytes]):
         """并行处理ASR和声纹识别"""
+        originating_generation = getattr(conn, "cc_speech_generation", None)
+        originating_session = getattr(conn, "session_id", None)
         try:
             total_start_time = time.monotonic()
             
@@ -193,15 +195,14 @@ class ASRProviderBase(ABC):
                         "ASR transcript rejected reason=%s", decision["reason"]
                     )
                     speak = getattr(conn, "_cc_speak_now", None)
-                    if decision.get("speak") and callable(speak):
-                        current = getattr(conn, "cc_speech_generation", None)
-                        try:
+                    if decision.get("speak") and callable(speak) and originating_generation is not None:
+                        from core.handle.portal_speech_turn import originating_turn_owns
+
+                        if originating_turn_owns(conn, int(originating_generation), originating_session):
                             speak(
                                 decision["speak"],
-                                generation=int(current) if current is not None else None,
+                                generation=int(originating_generation),
                             )
-                        except TypeError:
-                            speak(decision["speak"])
                     raw_text = ""
             except Exception as exc:
                 # A failed language check must not drop a usable transcript.

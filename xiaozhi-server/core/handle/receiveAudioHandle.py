@@ -131,11 +131,6 @@ async def startToChat(conn, text):
                         log_turn=False,
                         generation=speech_generation,
                     )
-                except TypeError:
-                    speak(
-                        "That display command isn't available yet.",
-                        log_turn=False,
-                    )
                 except Exception:
                     pass
             return
@@ -366,7 +361,15 @@ async def max_out_size(conn):
     await send_stt_message(conn, text)
     file_path = "config/assets/max_output_size.wav"
     opus_packets, _ = audio_to_data(file_path)
-    conn.tts.tts_audio_queue.put((SentenceType.LAST, opus_packets, text))
+    from core.handle.portal_speech_turn import current_speech_generation, enqueue_tts_audio
+
+    enqueue_tts_audio(
+        conn.tts,
+        SentenceType.LAST,
+        opus_packets,
+        text,
+        current_speech_generation(conn),
+    )
     conn.close_after_chat = True
 
 
@@ -385,7 +388,10 @@ async def check_bind_device(conn):
         # 播放提示音
         music_path = "config/assets/bind_code.wav"
         opus_packets, _ = audio_to_data(music_path)
-        conn.tts.tts_audio_queue.put((SentenceType.FIRST, opus_packets, text))
+        from core.handle.portal_speech_turn import current_speech_generation, enqueue_tts_audio
+
+        bind_generation = current_speech_generation(conn)
+        enqueue_tts_audio(conn.tts, SentenceType.FIRST, opus_packets, text, bind_generation)
 
         # 逐个播放数字
         for i in range(6):  # 确保只播放6位数字
@@ -393,14 +399,22 @@ async def check_bind_device(conn):
                 digit = conn.bind_code[i]
                 num_path = f"config/assets/bind_code/{digit}.wav"
                 num_packets, _ = audio_to_data(num_path)
-                conn.tts.tts_audio_queue.put((SentenceType.MIDDLE, num_packets, None))
+                enqueue_tts_audio(conn.tts, SentenceType.MIDDLE, num_packets, None, bind_generation)
             except Exception as e:
                 conn.logger.bind(tag=TAG).error(f"播放数字音频失败: {e}")
                 continue
-        conn.tts.tts_audio_queue.put((SentenceType.LAST, [], None))
+        enqueue_tts_audio(conn.tts, SentenceType.LAST, [], None, bind_generation)
     else:
         text = f"没有找到该设备的版本信息，请正确配置 OTA地址，然后重新编译固件。"
         await send_stt_message(conn, text)
         music_path = "config/assets/bind_not_found.wav"
         opus_packets, _ = audio_to_data(music_path)
-        conn.tts.tts_audio_queue.put((SentenceType.LAST, opus_packets, text))
+        from core.handle.portal_speech_turn import current_speech_generation, enqueue_tts_audio
+
+        enqueue_tts_audio(
+            conn.tts,
+            SentenceType.LAST,
+            opus_packets,
+            text,
+            current_speech_generation(conn),
+        )

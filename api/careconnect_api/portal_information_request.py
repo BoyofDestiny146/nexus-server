@@ -760,6 +760,7 @@ async def replay_or_suppress_duplicate(
     session_id: str | None,
     prior_spoken: str | None,
     request_id: str | None = None,
+    device_mac: str | None = None,
 ) -> dict[str, Any]:
     """Prevent a second spoken Portal answer for the same conversation turn."""
     if not request_id:
@@ -811,22 +812,26 @@ async def replay_or_suppress_duplicate(
             "requestId": row.request_id,
             "speechDelivered": False,
         }
-    stored_adapter = "mock"
+    stored_adapter = None
     try:
         stored_response = json.loads(row.response_json or "{}")
         if isinstance(stored_response, dict) and stored_response.get("_nexusAdapter"):
             stored_adapter = str(stored_response.get("_nexusAdapter"))
     except (TypeError, ValueError, json.JSONDecodeError):
-        stored_adapter = "mock"
+        stored_adapter = None
     live_ok = await fresh_portal_execution_runtime_enabled(db)
     agent_ok = await fresh_portal_execute_authorized(db, agent_id)
-    mapped_now, _mapping_reason = await fresh_resolve_portal_mapping(db, agent_id)
+    mapped_now, _mapping_reason = await fresh_resolve_portal_mapping(
+        db, agent_id, device_mac=device_mac
+    )
     mapping_ok = mapped_now is not None and (
         (not row.account_id or mapped_now.account_id == row.account_id)
         and (not row.client_id or mapped_now.client_id == row.client_id)
         and (not row.companion_id or mapped_now.companion_id == row.companion_id)
     )
-    live_answer = stored_adapter == "http"
+    # Missing or unknown adapter fails closed: treat as live and recheck
+    # execution plus Agent authorization. Explicit mock answers keep the mock path.
+    live_answer = stored_adapter != "mock"
     revoked = (not mapping_ok) or (live_answer and (not live_ok or not agent_ok))
     if revoked:
         return {

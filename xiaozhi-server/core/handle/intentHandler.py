@@ -107,13 +107,12 @@ async def process_intent_result(conn, intent_result, original_text, generation=N
 
             originating = generation
             if originating is None:
-                current = getattr(conn, "cc_speech_generation", None)
-                originating = int(current) if current is not None else None
+                return True
             originating_session = getattr(conn, "session_id", None)
             await send_stt_message(conn, original_text)
             from core.handle.portal_speech_turn import originating_turn_owns
 
-            if originating is not None and not originating_turn_owns(
+            if not originating_turn_owns(
                 conn, originating, originating_session
             ):
                 return True
@@ -184,7 +183,7 @@ async def process_intent_result(conn, intent_result, original_text, generation=N
 def speak_txt(conn, text, generation=None):
     from core.handle.portal_speech_turn import originating_turn_owns
 
-    if generation is not None and not originating_turn_owns(
+    if generation is None or not originating_turn_owns(
         conn, generation, getattr(conn, "session_id", None)
     ):
         return
@@ -196,15 +195,12 @@ def speak_txt(conn, text, generation=None):
             speech_generation=generation,
         )
     )
-    try:
-        conn.tts.tts_one_sentence(
-            conn,
-            ContentType.TEXT,
-            content_detail=text,
-            speech_generation=generation,
-        )
-    except TypeError:
-        conn.tts.tts_one_sentence(conn, ContentType.TEXT, content_detail=text)
+    conn.tts.tts_one_sentence(
+        conn,
+        ContentType.TEXT,
+        content_detail=text,
+        speech_generation=generation,
+    )
     conn.tts.tts_text_queue.put(
         TTSMessageDTO(
             sentence_id=conn.sentence_id,

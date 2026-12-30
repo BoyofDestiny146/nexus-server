@@ -168,6 +168,8 @@ class ConnectionHandler:
         self.cc_cancelled_generation = None
         self.cc_open_speech_generation = None
         self.cc_chat_generation = None
+        self.cc_last_transmitted_generation = None
+        self.cc_speech_delivery_states = {}
 
         def _cc_mark_portal_speech(request_id: str, session_id: str | None = None) -> None:
             try:
@@ -1081,23 +1083,24 @@ class ConnectionHandler:
             session_id if session_id is not None else getattr(self, "session_id", None),
         )
 
+    def _cc_begin_server_speech(self) -> int | None:
+        from core.handle.portal_speech_turn import begin_server_speech_turn
+
+        return begin_server_speech_turn(self)
+
     def _cc_speak_now(self, text: str, log_turn: bool = True, generation: int | None = None) -> bool:
         try:
-            if not text or self.tts is None:
+            if not text or self.tts is None or generation is None:
                 return False
-            from core.handle.portal_speech_turn import speech_turn_cancelled
+            from core.handle.portal_speech_turn import SPEECH_QUEUED, record_speech_state
 
-            if generation is not None and not self._cc_owns_turn(generation):
+            if not self._cc_owns_turn(generation):
                 return False
             if self.client_abort or self.stop_event.is_set():
                 return False
-            if generation is None and speech_turn_cancelled(self):
-                return False
             self.llm_finish_task = False
             self.sentence_id = uuid.uuid4().hex
-            speech_generation = generation if generation is not None else getattr(
-                self, "cc_speech_generation", None
-            )
+            speech_generation = int(generation)
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=self.sentence_id,
@@ -1106,15 +1109,12 @@ class ConnectionHandler:
                     speech_generation=speech_generation,
                 )
             )
-            try:
-                self.tts.tts_one_sentence(
-                    self,
-                    ContentType.TEXT,
-                    content_detail=text,
-                    speech_generation=speech_generation,
-                )
-            except TypeError:
-                self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
+            self.tts.tts_one_sentence(
+                self,
+                ContentType.TEXT,
+                content_detail=text,
+                speech_generation=speech_generation,
+            )
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=self.sentence_id,
@@ -1124,7 +1124,8 @@ class ConnectionHandler:
                 )
             )
             self.llm_finish_task = True
-            if generation is not None and not self._cc_owns_turn(generation):
+            record_speech_state(self, speech_generation, SPEECH_QUEUED)
+            if not self._cc_owns_turn(generation):
                 return False
             if self.client_abort or self.stop_event.is_set():
                 return False
@@ -1147,7 +1148,7 @@ class ConnectionHandler:
                 return False
             from core.handle.portal_speech_turn import originating_turn_owns
 
-            if generation is not None and not originating_turn_owns(
+            if generation is None or not originating_turn_owns(
                 self, generation, getattr(self, "session_id", None)
             ):
                 return False
@@ -1171,33 +1172,30 @@ class ConnectionHandler:
             self.cc_open_speech = False
             return False
 
-    def _cc_speak_open_segment(self, text: str, log_turn: bool = True, generation: int | None = None) -> None:
+    def _cc_speak_open_segment(self, text: str, log_turn: bool = True, generation: int | None = None) -> bool:
         """Append a sentence to the active open speech session. Does not finalize."""
         try:
             if not text or self.tts is None:
-                return
+                return False
             if not getattr(self, "cc_open_speech", False):
-                return
+                return False
             from core.handle.portal_speech_turn import originating_turn_owns
 
             open_generation = generation if generation is not None else getattr(
                 self, "cc_open_speech_generation", None
             )
-            if open_generation is not None and not originating_turn_owns(
+            if open_generation is None or not originating_turn_owns(
                 self, open_generation, getattr(self, "session_id", None)
             ):
-                return
+                return False
             if self.client_abort or self.stop_event.is_set():
-                return
-            try:
-                self.tts.tts_one_sentence(
-                    self,
-                    ContentType.TEXT,
-                    content_detail=text,
-                    speech_generation=open_generation,
-                )
-            except TypeError:
-                self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
+                return False
+            self.tts.tts_one_sentence(
+                self,
+                ContentType.TEXT,
+                content_detail=text,
+                speech_generation=open_generation,
+            )
             if log_turn:
                 try:
                     from config.careconnect_db import report as _cc_report
@@ -1205,42 +1203,51 @@ class ConnectionHandler:
                     _cc_report(self.device_id, getattr(self, "session_id", "") or "", 2, text)
                 except Exception:
                     pass
+            return True
         except Exception as e:
             self.logger.bind(tag=TAG).warning(f"careconnect open segment failed: {e}")
+            return False
 
-    def _cc_finish_open_speech(self, generation: int | None = None) -> None:
+    def _cc_finish_open_speech(self, generation: int | None = None) -> bool:
         """Close the active speech session so the device can return to listening."""
         try:
             if not getattr(self, "cc_open_speech", False):
-                return
+                return False
             open_generation = getattr(self, "cc_open_speech_generation", None)
+            if generation is None:
+                generation = open_generation
             if (
-                generation is not None
-                and open_generation is not None
-                and int(generation) != int(open_generation)
+                generation is None
+                or (
+                    open_generation is not None
+                    and int(generation) != int(open_generation)
+                )
             ):
-                return
+                return False
             if self.tts is None or self.client_abort or self.stop_event.is_set():
-                if generation is None or open_generation is None or int(generation) == int(open_generation):
+                if open_generation is None or int(generation) == int(open_generation):
                     self.cc_open_speech = False
                     self.cc_open_speech_generation = None
                     self.llm_finish_task = True
-                return
+                return False
             self.llm_finish_task = True
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=self.sentence_id,
                     sentence_type=SentenceType.LAST,
                     content_type=ContentType.ACTION,
+                    speech_generation=generation,
                 )
             )
             self.cc_open_speech = False
             self.cc_open_speech_generation = None
+            return True
         except Exception as e:
             self.cc_open_speech = False
             self.cc_open_speech_generation = None
             self.llm_finish_task = True
             self.logger.bind(tag=TAG).warning(f"careconnect finish speech failed: {e}")
+            return False
 
     async def _cc_reminder_loop(self):
         """Per-connection medication/reminder delivery. Every ~20s, speak any
@@ -1282,13 +1289,29 @@ class ConnectionHandler:
                         if not reminder_id or not _cc_rem.claim_reminder(agent_id, reminder_id):
                             continue
                         spoken = False
+                        generation = None
                         try:
-                            spoken = bool(
-                                self._cc_speak_now(body[0].upper() + body[1:])
-                            )
+                            generation = self._cc_begin_server_speech()
+                            if generation is not None:
+                                spoken = bool(
+                                    self._cc_speak_now(
+                                        body[0].upper() + body[1:],
+                                        generation=generation,
+                                    )
+                                )
                         except Exception:
                             spoken = False
-                        if spoken and not self.client_abort and not self.stop_event.is_set():
+                        transmitted = False
+                        if spoken and generation is not None:
+                            from core.handle.portal_speech_turn import (
+                                SPEECH_TRANSMITTED,
+                                wait_for_owned_transmission,
+                            )
+
+                            outcome = await wait_for_owned_transmission(self, generation)
+                            transmitted = outcome == SPEECH_TRANSMITTED
+                        if transmitted:
+                            # Owned transmission only. Firmware does not confirm playback.
                             _cc_rem.mark_fired(agent_id, reminder_id)
                         else:
                             _cc_rem.release_reminder_claim(agent_id, reminder_id)
@@ -1417,11 +1440,9 @@ class ConnectionHandler:
         chat_generation = generation
         chat_session_id = session_id if session_id is not None else getattr(self, "session_id", None)
         if chat_generation is None:
-            current = getattr(self, "cc_speech_generation", None)
-            chat_generation = int(current) if current is not None else None
+            return None
         if (
-            chat_generation is not None
-            and int(chat_generation) > 0
+            int(chat_generation) > 0
             and not self._cc_owns_turn(chat_generation, chat_session_id)
         ):
             return None
@@ -1574,13 +1595,6 @@ class ConnectionHandler:
                     content_detail="Okay, let me take a look.",
                     speech_generation=speak_generation,
                 )
-            except TypeError:
-                try:
-                    self.tts.tts_one_sentence(
-                        self, ContentType.TEXT, content_detail="Okay, let me take a look."
-                    )
-                except Exception:
-                    pass
             except Exception:
                 pass
             _shot = self._cc_capture_and_describe(query)
@@ -1612,10 +1626,8 @@ class ConnectionHandler:
                         content_detail=SAFE_CAMERA_UNAVAILABLE,
                         speech_generation=speak_generation,
                     )
-                except TypeError:
-                    self.tts.tts_one_sentence(
-                        self, ContentType.TEXT, content_detail=SAFE_CAMERA_UNAVAILABLE
-                    )
+                except Exception:
+                    pass
                 self.dialogue.put(
                     Message(role="assistant", content=SAFE_CAMERA_UNAVAILABLE)
                 )
@@ -1885,9 +1897,8 @@ class ConnectionHandler:
     def _handle_function_result(
         self, result, function_call_data, depth, generation=None, session_id=None
     ):
-        if (
-            generation is not None
-            and int(generation) > 0
+        if generation is None or (
+            int(generation) > 0
             and not self._cc_owns_turn(generation, session_id)
         ):
             return
@@ -1900,8 +1911,8 @@ class ConnectionHandler:
                     content_detail=text,
                     speech_generation=generation,
                 )
-            except TypeError:
-                self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
+            except Exception:
+                pass
             self.dialogue.put(Message(role="assistant", content=text))
         elif result.action == Action.REQLLM:  # 调用函数后再请求llm生成回复
             text = result.result
@@ -1951,8 +1962,8 @@ class ConnectionHandler:
                     content_detail=text,
                     speech_generation=generation,
                 )
-            except TypeError:
-                self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
+            except Exception:
+                pass
             self.dialogue.put(Message(role="assistant", content=text))
         else:
             pass
@@ -2125,9 +2136,11 @@ class ConnectionHandler:
         try:
             # Use the existing chat method
             current = getattr(self, "cc_speech_generation", None)
+            if current is None:
+                return
             self.chat(
                 text,
-                generation=int(current) if current is not None else None,
+                generation=int(current),
                 session_id=getattr(self, "session_id", None),
             )
 

@@ -15,6 +15,8 @@ from .settings import settings
 log = logging.getLogger("xiaozhi_control")
 
 _TIMEOUT_S = 2.0
+# Internal speak waits for owned transmission. Firmware has no playback ack.
+_SPEAK_TIMEOUT_S = 25.0
 
 
 def session_close_url() -> str:
@@ -108,7 +110,7 @@ async def notify_xiaozhi_speak(
     url = speak_url()
     try:
         headers = {"X-Internal-Token": settings.internal_token}
-        async with httpx.AsyncClient(timeout=_TIMEOUT_S) as client:
+        async with httpx.AsyncClient(timeout=_SPEAK_TIMEOUT_S) as client:
             resp = await client.post(url, json=payload, headers=headers)
         if resp.status_code != 200:
             log.warning(

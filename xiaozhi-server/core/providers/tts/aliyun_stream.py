@@ -12,6 +12,7 @@ import websockets
 import os
 from datetime import datetime
 from urllib import parse
+from core.handle.portal_speech_turn import enqueue_tts_audio
 from core.providers.tts.base import TTSProviderBase
 from core.providers.tts.dto.dto import SentenceType, ContentType, InterfaceType
 from core.utils.tts import MarkdownCleaner
@@ -209,10 +210,17 @@ class TTSProvider(TTSProviderBase):
                     f"收到TTS任务｜{message.sentence_type.name} ｜ {message.content_type.name} | 会话ID: {self.conn.sentence_id}"
                 )
 
-                from core.handle.portal_speech_turn import tts_message_owns
+                from core.handle.portal_speech_turn import (
+                    enqueue_tts_audio,
+                    mark_speech_dequeued,
+                    tts_message_owns,
+                )
 
-                if not tts_message_owns(self.conn, getattr(message, "speech_generation", None)):
+                speech_generation = getattr(message, "speech_generation", None)
+                if not tts_message_owns(self.conn, speech_generation):
                     continue
+                self._active_speech_generation = speech_generation
+                mark_speech_dequeued(self.conn, speech_generation)
 
                 if message.sentence_type == SentenceType.FIRST:
                     from core.handle.portal_speech_turn import tts_first_may_clear_abort
@@ -447,9 +455,7 @@ class TTSProvider(TTSProviderBase):
                             event_name = header.get("name")
                             if event_name == "SynthesisStarted":
                                 logger.bind(tag=TAG).debug("TTS合成已启动")
-                                self.tts_audio_queue.put(
-                                    (SentenceType.FIRST, [], None)
-                                )
+                                enqueue_tts_audio(self, SentenceType.FIRST, [], None)
                             elif event_name == "SentenceBegin":
                                 opus_datas_cache = []
                             elif event_name == "SentenceEnd":
@@ -462,14 +468,10 @@ class TTSProvider(TTSProviderBase):
                                         logger.bind(tag=TAG).info(
                                             f"句子语音生成成功： {self.conn.tts_MessageText}"
                                         )
-                                        self.tts_audio_queue.put(
-                                            (SentenceType.MIDDLE, opus_datas_cache, self.conn.tts_MessageText)
-                                        )
+                                        enqueue_tts_audio(self, SentenceType.MIDDLE, opus_datas_cache, self.conn.tts_MessageText)
                                         self.conn.tts_MessageText = None
                                     else:
-                                        self.tts_audio_queue.put(
-                                            (SentenceType.MIDDLE, opus_datas_cache, None)
-                                        )
+                                        enqueue_tts_audio(self, SentenceType.MIDDLE, opus_datas_cache, None)
                                 # 第一句话结束后，将标志设置为False
                                 is_first_sentence = False
                             elif event_name == "SynthesisCompleted":
@@ -489,9 +491,7 @@ class TTSProvider(TTSProviderBase):
                         if is_first_sentence:
                             first_sentence_segment_count += 1
                             if first_sentence_segment_count <= 6:
-                                self.tts_audio_queue.put(
-                                    (SentenceType.MIDDLE, opus_datas, None)
-                                )
+                                enqueue_tts_audio(self, SentenceType.MIDDLE, opus_datas, None)
                             else:
                                 opus_datas_cache.extend(opus_datas)
                         else:

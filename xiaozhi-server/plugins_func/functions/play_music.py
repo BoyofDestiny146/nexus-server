@@ -214,6 +214,13 @@ async def play_local_music(conn, specific_file=None):
         text = _get_random_play_prompt(selected_music)
         await send_stt_message(conn, text)
         conn.dialogue.put(Message(role="assistant", content=text))
+        from core.handle.portal_speech_turn import current_speech_generation, originating_turn_owns
+
+        music_generation = current_speech_generation(conn)
+        if music_generation is None or not originating_turn_owns(
+            conn, music_generation, getattr(conn, "session_id", None)
+        ):
+            return
 
         if conn.intent_type == "intent_llm":
             conn.tts.tts_text_queue.put(
@@ -221,6 +228,7 @@ async def play_local_music(conn, specific_file=None):
                     sentence_id=conn.sentence_id,
                     sentence_type=SentenceType.FIRST,
                     content_type=ContentType.ACTION,
+                    speech_generation=music_generation,
                 )
             )
         conn.tts.tts_text_queue.put(
@@ -229,6 +237,7 @@ async def play_local_music(conn, specific_file=None):
                 sentence_type=SentenceType.MIDDLE,
                 content_type=ContentType.TEXT,
                 content_detail=text,
+                speech_generation=music_generation,
             )
         )
         conn.tts.tts_text_queue.put(
@@ -237,6 +246,7 @@ async def play_local_music(conn, specific_file=None):
                 sentence_type=SentenceType.MIDDLE,
                 content_type=ContentType.FILE,
                 content_file=music_path,
+                speech_generation=music_generation,
             )
         )
         if conn.intent_type == "intent_llm":
@@ -245,6 +255,7 @@ async def play_local_music(conn, specific_file=None):
                     sentence_id=conn.sentence_id,
                     sentence_type=SentenceType.LAST,
                     content_type=ContentType.ACTION,
+                    speech_generation=music_generation,
                 )
             )
 

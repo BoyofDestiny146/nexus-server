@@ -170,14 +170,14 @@ class AbortLifecycleTest(unittest.TestCase):
         begin_new_speech_turn(conn)
         self.assertTrue(session_can_speak(conn))
         trigger = _portal_trigger()
-        run(speak_completed_trigger(conn, PORTAL_QUESTION, trigger, fake_send_stt))
+        run(speak_completed_trigger(conn, PORTAL_QUESTION, trigger, fake_send_stt, generation=conn.cc_speech_generation))
         self.assertEqual(conn.spoken_now, [OXYGEN_ANSWER])
         self.assertEqual(conn.device_state, "listening")
 
     def test_new_conversation_speaks_successfully_after_barge_in(self):
         conn = FakeConn()
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, PORTAL_QUESTION, turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, PORTAL_QUESTION, turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         cancel_speech_turn(conn)
         self.assertFalse(session_can_speak(conn))
         begin_new_speech_turn(conn)
@@ -187,7 +187,7 @@ class AbortLifecycleTest(unittest.TestCase):
             "command": "revel_show",
             "conversationalPortal": False,
         }
-        run(speak_completed_trigger(conn, SIGNAGE_QUESTION, trigger, fake_send_stt))
+        run(speak_completed_trigger(conn, SIGNAGE_QUESTION, trigger, fake_send_stt, generation=conn.cc_speech_generation))
         self.assertEqual(conn.spoken_now, [SIGNAGE_OK])
 
     def test_current_conversation_interruption_stays_silent(self):
@@ -197,7 +197,7 @@ class AbortLifecycleTest(unittest.TestCase):
         cancel_speech_turn(conn)
         self.assertTrue(speech_turn_cancelled(conn, generation))
         trigger = _portal_trigger()
-        run(speak_completed_trigger(conn, PORTAL_QUESTION, trigger, fake_send_stt))
+        run(speak_completed_trigger(conn, PORTAL_QUESTION, trigger, fake_send_stt, generation=generation))
         self.assertEqual(conn.spoken_now, [])
         self.assertNotIn(OXYGEN_ANSWER, conn.transmitted)
 
@@ -213,10 +213,10 @@ class AbortLifecycleTest(unittest.TestCase):
         conn = FakeConn()
         begin_new_speech_turn(conn)
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, PORTAL_QUESTION, turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, PORTAL_QUESTION, turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         begin_new_speech_turn(conn)
         trigger = _portal_trigger()
-        owned = run(finish_pending_portal_turn(conn, turn_id, trigger, True))
+        owned = run(finish_pending_portal_turn(conn, turn_id, trigger, True, generation=conn.cc_speech_generation))
         self.assertFalse(owned)
         self.assertNotIn(OXYGEN_ANSWER, conn.transmitted)
 
@@ -224,11 +224,11 @@ class AbortLifecycleTest(unittest.TestCase):
         conn = FakeConn()
         begin_new_speech_turn(conn)
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, PORTAL_QUESTION, turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, PORTAL_QUESTION, turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         cancel_speech_turn(conn)
         begin_new_speech_turn(conn)
         trigger = _portal_trigger()
-        run(finish_pending_portal_turn(conn, turn_id, trigger, True))
+        run(finish_pending_portal_turn(conn, turn_id, trigger, True, generation=conn.cc_speech_generation))
         self.assertNotIn(OXYGEN_ANSWER, conn.transmitted)
 
 
@@ -268,7 +268,7 @@ class NonblockingWaitTest(unittest.TestCase):
         conn = FakeConn()
         begin_new_speech_turn(conn)
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, PORTAL_QUESTION, turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, PORTAL_QUESTION, turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         release = threading.Event()
         result_box: dict = {}
 
@@ -288,12 +288,13 @@ class NonblockingWaitTest(unittest.TestCase):
                 turn_id,
                 {"handled": True, "spokenResponse": "That portal request expired before the answer arrived."},
                 True,
+                generation=conn.cc_speech_generation,
             )
         )
         release.set()
         worker.join(1.0)
         late = result_box.get("trigger")
-        run(finish_pending_portal_turn(conn, turn_id, late, True))
+        run(finish_pending_portal_turn(conn, turn_id, late, True, generation=conn.cc_speech_generation))
         middle = [text for kind, text in conn.protocol if kind == "MIDDLE"]
         self.assertIn("That portal request expired before the answer arrived.", middle)
         self.assertNotIn(OXYGEN_ANSWER, middle)
@@ -303,10 +304,10 @@ class NonblockingWaitTest(unittest.TestCase):
         conn = FakeConn()
         begin_new_speech_turn(conn)
         turn_id = new_portal_turn_id()
-        run(start_delayed_portal_acknowledgement(conn, PORTAL_QUESTION, turn_id, fake_send_stt))
+        run(start_delayed_portal_acknowledgement(conn, PORTAL_QUESTION, turn_id, fake_send_stt, generation=conn.cc_speech_generation))
         cancel_speech_turn(conn)
         trigger = _portal_trigger()
-        run(finish_pending_portal_turn(conn, turn_id, trigger, True))
+        run(finish_pending_portal_turn(conn, turn_id, trigger, True, generation=conn.cc_speech_generation))
         self.assertNotIn(OXYGEN_ANSWER, [text for kind, text in conn.protocol if kind == "MIDDLE"])
 
 
