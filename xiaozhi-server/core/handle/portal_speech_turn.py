@@ -151,7 +151,7 @@ def record_speech_state(conn: Any, generation: int | None, state: str) -> None:
             if state == SPEECH_QUEUED and current != SPEECH_QUEUED:
                 return
         states[key] = state
-        if state in {SPEECH_DEQUEUED, SPEECH_TRANSMITTING, SPEECH_TRANSMITTED}:
+        if state in {SPEECH_TRANSMITTING, SPEECH_TRANSMITTED}:
             started = getattr(conn, "cc_speech_started_generations", None)
             if not isinstance(started, set):
                 started = set()
@@ -160,14 +160,14 @@ def record_speech_state(conn: Any, generation: int | None, state: str) -> None:
 
 
 def speech_transmission_started(conn: Any, generation: int | None) -> bool:
-    """True when owned speech left the queue. Later cancel does not hide that."""
+    """True when owned audio transmission has started. Dequeue is not transmission."""
     if generation is None:
         return False
     started = getattr(conn, "cc_speech_started_generations", None)
     if isinstance(started, set) and int(generation) in started:
         return True
     state = speech_delivery_state(conn, generation)
-    return state in {SPEECH_DEQUEUED, SPEECH_TRANSMITTING, SPEECH_TRANSMITTED}
+    return state in {SPEECH_TRANSMITTING, SPEECH_TRANSMITTED}
 
 
 def speech_delivery_state(conn: Any, generation: int | None) -> str | None:
@@ -180,8 +180,45 @@ def speech_delivery_state(conn: Any, generation: int | None) -> str | None:
 
 
 def mark_speech_dequeued(conn: Any, generation: int | None) -> None:
+    """Record that TTS left the text queue. This is not audio transmission."""
     if tts_message_owns(conn, generation):
         record_speech_state(conn, generation, SPEECH_DEQUEUED)
+
+
+def abandon_incomplete_speech_enqueue(conn: Any, generation: int | None) -> None:
+    """Release a turn whose speech never fully queued and never transmitted.
+
+    A newer conversation is left untouched. Partial or completed transmission is
+    not replayed from this path.
+    """
+    if generation is None:
+        return
+    if speech_transmission_started(conn, generation):
+        return
+    current = getattr(conn, "cc_speech_generation", None)
+    if current is None or int(current) != int(generation):
+        return
+    record_speech_state(conn, generation, SPEECH_FAILED)
+    last_queued = getattr(conn, "cc_last_queued_speech_generation", None)
+    if last_queued is not None and int(last_queued) == int(generation):
+        conn.cc_last_queued_speech_generation = None
+    conn.llm_finish_task = True
+    conn.cc_speech_generation = int(generation) + 1
+    user_generation = getattr(conn, "cc_user_turn_generation", None)
+    if user_generation is not None and int(user_generation) == int(generation):
+        conn.cc_user_turn_active = False
+        conn.cc_user_turn_awaiting_reply = False
+    intent_generation = getattr(conn, "cc_intent_reply_generation", None)
+    if intent_generation is not None and int(intent_generation) == int(generation):
+        conn.cc_intent_reply_pending = False
+        conn.cc_intent_reply_generation = None
+    open_generation = getattr(conn, "cc_open_speech_generation", None)
+    portal_generation = getattr(conn, "cc_portal_speech_generation", None)
+    if (
+        (open_generation is not None and int(open_generation) == int(generation))
+        or (portal_generation is not None and int(portal_generation) == int(generation))
+    ):
+        clear_portal_turn(conn)
 
 
 def mark_speech_transmitting(conn: Any, generation: int | None) -> None:

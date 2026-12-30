@@ -1118,7 +1118,6 @@ class ConnectionHandler:
                     speech_generation=speech_generation,
                 )
             )
-            self.cc_last_queued_speech_generation = speech_generation
             self.tts.tts_one_sentence(
                 self,
                 ContentType.TEXT,
@@ -1133,6 +1132,7 @@ class ConnectionHandler:
                     speech_generation=speech_generation,
                 )
             )
+            self.cc_last_queued_speech_generation = speech_generation
             self.llm_finish_task = True
             if not self._cc_owns_turn(generation):
                 return True
@@ -1149,12 +1149,21 @@ class ConnectionHandler:
         except Exception as e:
             self.logger.bind(tag=TAG).warning(f"careconnect speak_now failed: {e}")
             queued_generation = getattr(self, "cc_last_queued_speech_generation", None)
-            if (
+            fully_queued = (
                 generation is not None
                 and queued_generation is not None
                 and int(queued_generation) == int(generation)
-            ):
+            )
+            if fully_queued:
                 return True
+            from core.handle.portal_speech_turn import (
+                abandon_incomplete_speech_enqueue,
+                speech_transmission_started,
+            )
+
+            if generation is not None and speech_transmission_started(self, generation):
+                return True
+            abandon_incomplete_speech_enqueue(self, generation)
             return False
 
     def _cc_begin_open_speech(self, generation: int | None = None) -> bool:

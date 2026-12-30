@@ -69,7 +69,12 @@ def _queue_server_speech(handler: Any, text: str) -> int | None:
     queued = speak(text, log_turn=False, generation=generation)
     if queued is False:
         queued_generation = getattr(handler, "cc_last_queued_speech_generation", None)
-        if queued_generation is None or int(queued_generation) != int(generation):
+        fully_queued = (
+            queued_generation is not None and int(queued_generation) == int(generation)
+        )
+        from core.handle.portal_speech_turn import speech_transmission_started
+
+        if not fully_queued and not speech_transmission_started(handler, generation):
             return None
     handler._cc_last_speak_generation = int(generation)
     return int(generation)
@@ -219,17 +224,36 @@ async def handle_device_speak(request: web.Request) -> web.Response:
     for handler in matched:
         outcome = getattr(handler, "_cc_last_speak_outcome", None)
         generation = getattr(handler, "_cc_last_speak_generation", None)
-        if outcome in {"queued", "dequeued", "transmitting", "uncertain"}:
-            transmitting = transmitting or outcome in {"dequeued", "transmitting"}
+        started = speech_transmission_started(handler, generation)
+        if outcome == "transmitted":
             accepted = True
             retry = False
-        elif outcome == "transmitted":
+        elif outcome == "transmitting":
+            transmitting = True
             accepted = True
             retry = False
-        elif outcome in {"cancelled", "superseded", "failed"}:
-            if speech_transmission_started(handler, generation):
+        elif outcome in {"queued", "dequeued"}:
+            if started:
+                transmitting = True
                 accepted = True
                 retry = False
+            else:
+                accepted = False
+                retry = True
+        elif outcome == "uncertain":
+            if started:
+                accepted = True
+                retry = False
+            else:
+                accepted = False
+                retry = True
+        elif outcome in {"cancelled", "superseded", "failed"}:
+            if started:
+                accepted = True
+                retry = False
+            else:
+                accepted = False
+                retry = True
     return web.json_response(
         {
             "ok": True,
