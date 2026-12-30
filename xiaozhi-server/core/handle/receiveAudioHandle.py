@@ -122,6 +122,9 @@ async def startToChat(conn, text):
             )
             await send_stt_message(conn, utterance)
             if speech_turn_cancelled(conn, speech_generation):
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+
+                complete_user_reply_wait(conn, speech_generation)
                 return
             speak = getattr(conn, "_cc_speak_now", None)
             if callable(speak):
@@ -133,6 +136,9 @@ async def startToChat(conn, text):
                     )
                 except Exception:
                     pass
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+
+            complete_user_reply_wait(conn, speech_generation)
             return
         # Wake prefix hit, no enabled Revel phrase: Qwen gets the remainder.
         chat_text = remainder
@@ -168,6 +174,9 @@ async def startToChat(conn, text):
             preview_only=True,
         )
         if speech_turn_cancelled(conn, speech_generation):
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+
+            complete_user_reply_wait(conn, speech_generation)
             return
         preview_conversational = bool(preview and preview.get("matched") and preview.get("conversationalPortal"))
         result_box: dict = {}
@@ -226,6 +235,9 @@ async def startToChat(conn, text):
         conn.logger.bind(tag=TAG).debug(f"command trigger lookup failed: {exc}")
         trigger = None
     if portal_wait_status == "cancelled" and not portal_turn_id:
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
         return
     if portal_turn_id:
         from core.handle.portal_speech_turn import (
@@ -244,6 +256,9 @@ async def startToChat(conn, text):
                 acknowledgement_spoken,
                 speech_generation,
             )
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+
+            complete_user_reply_wait(conn, speech_generation)
             return
 
         if trigger and trigger.get("handled"):
@@ -271,8 +286,14 @@ async def startToChat(conn, text):
             acknowledgement_spoken,
             speech_generation,
         )
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
         return
     if speech_turn_cancelled(conn, speech_generation):
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
         return
     if trigger and trigger.get("handled"):
         conn.cc_last_revel_action = {
@@ -299,6 +320,9 @@ async def startToChat(conn, text):
             acknowledgement_spoken=acknowledgement_spoken,
             generation=speech_generation,
         )
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
         return
 
     # 首先进行意图分析，使用实际文本内容
@@ -306,15 +330,24 @@ async def startToChat(conn, text):
         conn, chat_text, generation=speech_generation
     )
     if speech_turn_cancelled(conn, speech_generation):
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
         return
 
     if intent_handled:
         # 如果意图已被处理，不再进行聊天
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
         return
 
     # 意图未被处理，继续常规聊天流程，使用实际文本内容
     await send_stt_message(conn, chat_text)
     if speech_turn_cancelled(conn, speech_generation):
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
         return
     conn.cc_chat_generation = speech_generation
     conn.executor.submit(

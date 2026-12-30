@@ -16,7 +16,7 @@ log = logging.getLogger("xiaozhi_control")
 
 _TIMEOUT_S = 2.0
 # Internal speak waits for owned transmission. Firmware has no playback ack.
-_SPEAK_TIMEOUT_S = 25.0
+_SPEAK_TIMEOUT_S = 120.0
 
 
 def session_close_url() -> str:

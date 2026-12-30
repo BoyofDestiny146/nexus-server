@@ -209,4 +209,7 @@ def speak_txt(conn, text, generation=None):
             speech_generation=generation,
         )
     )
+    from core.handle.portal_speech_turn import SPEECH_QUEUED, record_speech_state
+
+    record_speech_state(conn, generation, SPEECH_QUEUED)
     conn.dialogue.put(Message(role="assistant", content=text))

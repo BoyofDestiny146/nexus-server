@@ -170,6 +170,9 @@ class ConnectionHandler:
         self.cc_chat_generation = None
         self.cc_last_transmitted_generation = None
         self.cc_speech_delivery_states = {}
+        self.cc_user_turn_active = False
+        self.cc_user_turn_generation = None
+        self.cc_user_turn_awaiting_reply = False
 
         def _cc_mark_portal_speech(request_id: str, session_id: str | None = None) -> None:
             try:
@@ -1270,9 +1273,19 @@ class ConnectionHandler:
             while not self.stop_event.is_set():
                 try:
                     for r in _cc_rem.due_reminders(agent_id):
-                        # wait out any active turn so we don't talk over the user
+                        # wait out any active user turn so we don't talk over the user
+                        from core.handle.portal_speech_turn import server_speech_blocked
+
                         waited = 0
-                        while self.client_is_speaking and waited < 30 and not self.stop_event.is_set():
+                        while (
+                            server_speech_blocked(self)
+                            and waited < 30
+                            and not self.stop_event.is_set()
+                        ):
+                            from core.handle.portal_speech_turn import session_can_speak
+
+                            if not session_can_speak(self):
+                                break
                             await asyncio.sleep(1)
                             waited += 1
                         if self.stop_event.is_set():
@@ -1465,12 +1478,19 @@ class ConnectionHandler:
                     "组件未就绪，放弃本轮对话 (tts=%s llm=%s)"
                     % (self.tts is not None, self.llm is not None)
                 )
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+
+                complete_user_reply_wait(self, chat_generation)
                 return None
         if (
             chat_generation is not None
             and int(chat_generation) > 0
             and not self._cc_owns_turn(chat_generation, chat_session_id)
         ):
+            self.llm_finish_task = True
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+            complete_user_reply_wait(self, chat_generation)
             return None
 
         # careconnect: keyword-triggered camera. llama3.1 with nointent will not
@@ -1504,6 +1524,9 @@ class ConnectionHandler:
                         and int(chat_generation) > 0
                         and not self._cc_owns_turn(chat_generation, chat_session_id)
                     ):
+                        self.llm_finish_task = True
+                        from core.handle.portal_speech_turn import complete_user_reply_wait
+                        complete_user_reply_wait(self, chat_generation)
                         return None
                     self.dialogue.put(Message(role="user", content=query))
                     agent_id = None
@@ -1520,6 +1543,9 @@ class ConnectionHandler:
                         if speak_generation is not None and not self._cc_owns_turn(
                             speak_generation, chat_session_id
                         ):
+                            self.llm_finish_task = True
+                            from core.handle.portal_speech_turn import complete_user_reply_wait
+                            complete_user_reply_wait(self, chat_generation)
                             return None
                         _cc_rem.add_reminder(
                             agent_id, parsed["text"], parsed["due_at"], parsed["recurring"]
@@ -1546,6 +1572,9 @@ class ConnectionHandler:
                             "I'd be glad to remind you, but this device isn't linked to a profile yet.",
                             generation=speak_generation,
                         )
+                    self.llm_finish_task = True
+                    from core.handle.portal_speech_turn import complete_user_reply_wait
+                    complete_user_reply_wait(self, chat_generation)
                     return None
             except Exception as e:
                 self.logger.bind(tag=TAG).warning(f"careconnect reminder capture failed: {e}")
@@ -1556,6 +1585,9 @@ class ConnectionHandler:
                 and int(chat_generation) > 0
                 and not self._cc_owns_turn(chat_generation, chat_session_id)
             ):
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
                 return None
             self.dialogue.put(Message(role="user", content=query))
 
@@ -1566,6 +1598,9 @@ class ConnectionHandler:
                 and int(chat_generation) > 0
                 and not self._cc_owns_turn(chat_generation, chat_session_id)
             ):
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
                 return None
             self.sentence_id = str(uuid.uuid4().hex)
             self.tts.tts_text_queue.put(
@@ -1576,6 +1611,9 @@ class ConnectionHandler:
                     speech_generation=chat_generation,
                 )
             )
+            from core.handle.portal_speech_turn import SPEECH_QUEUED, record_speech_state
+
+            record_speech_state(self, chat_generation, SPEECH_QUEUED)
 
         # careconnect camera: speak an immediate ack (so there's no long silence),
         # then capture + describe, post the photo into the dashboard conversation,
@@ -1587,6 +1625,9 @@ class ConnectionHandler:
             if speak_generation is not None and not self._cc_owns_turn(
                 speak_generation, chat_session_id
             ):
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
                 return None
             try:
                 self.tts.tts_one_sentence(
@@ -1601,6 +1642,9 @@ class ConnectionHandler:
             if speak_generation is not None and not self._cc_owns_turn(
                 speak_generation, chat_session_id
             ):
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
                 return None
             if _shot and _shot.get("ok") and _shot.get("description"):
                 self._cc_post_photo_turn(_shot.get("photo_url"), _shot["description"])
@@ -1631,6 +1675,9 @@ class ConnectionHandler:
                 self.dialogue.put(
                     Message(role="assistant", content=SAFE_CAMERA_UNAVAILABLE)
                 )
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
                 return None
 
         # Define intent functions
@@ -1652,6 +1699,9 @@ class ConnectionHandler:
                 and int(chat_generation) > 0
                 and not self._cc_owns_turn(chat_generation, chat_session_id)
             ):
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
                 return None
 
             # careconnect: cap generation length per the device's verbosity
@@ -1674,6 +1724,9 @@ class ConnectionHandler:
                 and int(chat_generation) > 0
                 and not self._cc_owns_turn(chat_generation, chat_session_id)
             ):
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
                 return None
             if self.intent_type == "function_call" and functions is not None:
                 # 使用支持functions的streaming接口
@@ -1691,6 +1744,10 @@ class ConnectionHandler:
                 )
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"LLM 处理出错 {query}: {e}")
+            self.llm_finish_task = True
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+
+            complete_user_reply_wait(self, chat_generation)
             return None
 
         # 处理流式响应
@@ -1704,6 +1761,9 @@ class ConnectionHandler:
             and int(chat_generation) > 0
             and not self._cc_owns_turn(chat_generation, chat_session_id)
         ):
+            self.llm_finish_task = True
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+            complete_user_reply_wait(self, chat_generation)
             return None
         emotion_flag = True
         for response in llm_responses:
@@ -1853,6 +1913,9 @@ class ConnectionHandler:
                     and int(chat_generation) > 0
                     and not self._cc_owns_turn(chat_generation, chat_session_id)
                 ):
+                    self.llm_finish_task = True
+                    from core.handle.portal_speech_turn import complete_user_reply_wait
+                    complete_user_reply_wait(self, chat_generation)
                     return None
                 self._handle_function_result(
                     result,
@@ -1868,6 +1931,9 @@ class ConnectionHandler:
             and int(chat_generation) > 0
             and not self._cc_owns_turn(chat_generation, chat_session_id)
         ):
+            self.llm_finish_task = True
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+            complete_user_reply_wait(self, chat_generation)
             return None
         if len(response_message) > 0:
             from core.utils.resident_speech import assistant_context_text
@@ -1885,6 +1951,9 @@ class ConnectionHandler:
                 )
             )
         self.llm_finish_task = True
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(self, chat_generation)
         # 使用lambda延迟计算，只有在DEBUG级别时才执行get_llm_dialogue()
         self.logger.bind(tag=TAG).debug(
             lambda: json.dumps(

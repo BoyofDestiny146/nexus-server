@@ -220,6 +220,7 @@ class TTSProvider(TTSProviderBase):
                 if not tts_message_owns(self.conn, speech_generation):
                     continue
                 self._active_speech_generation = speech_generation
+                self._stream_speech_generation = speech_generation
                 mark_speech_dequeued(self.conn, speech_generation)
 
                 if message.sentence_type == SentenceType.FIRST:
@@ -438,6 +439,7 @@ class TTSProvider(TTSProviderBase):
         opus_datas_cache = []
         is_first_sentence = True
         first_sentence_segment_count = 0  # 添加计数器
+        originating_generation = getattr(self, "_stream_speech_generation", None)
         try:
             session_finished = False  # 标记会话是否正常结束
             while not self.conn.stop_event.is_set():
@@ -455,7 +457,7 @@ class TTSProvider(TTSProviderBase):
                             event_name = header.get("name")
                             if event_name == "SynthesisStarted":
                                 logger.bind(tag=TAG).debug("TTS合成已启动")
-                                enqueue_tts_audio(self, SentenceType.FIRST, [], None)
+                                enqueue_tts_audio(self, SentenceType.FIRST, [], None, originating_generation)
                             elif event_name == "SentenceBegin":
                                 opus_datas_cache = []
                             elif event_name == "SentenceEnd":
@@ -468,15 +470,15 @@ class TTSProvider(TTSProviderBase):
                                         logger.bind(tag=TAG).info(
                                             f"句子语音生成成功： {self.conn.tts_MessageText}"
                                         )
-                                        enqueue_tts_audio(self, SentenceType.MIDDLE, opus_datas_cache, self.conn.tts_MessageText)
+                                        enqueue_tts_audio(self, SentenceType.MIDDLE, opus_datas_cache, self.conn.tts_MessageText, originating_generation)
                                         self.conn.tts_MessageText = None
                                     else:
-                                        enqueue_tts_audio(self, SentenceType.MIDDLE, opus_datas_cache, None)
+                                        enqueue_tts_audio(self, SentenceType.MIDDLE, opus_datas_cache, None, originating_generation)
                                 # 第一句话结束后，将标志设置为False
                                 is_first_sentence = False
                             elif event_name == "SynthesisCompleted":
                                 logger.bind(tag=TAG).debug(f"会话结束～～")
-                                self._process_before_stop_play_files()
+                                self._process_before_stop_play_files(originating_generation)
                                 session_finished = True
                                 break
                         except json.JSONDecodeError:
@@ -491,7 +493,7 @@ class TTSProvider(TTSProviderBase):
                         if is_first_sentence:
                             first_sentence_segment_count += 1
                             if first_sentence_segment_count <= 6:
-                                enqueue_tts_audio(self, SentenceType.MIDDLE, opus_datas, None)
+                                enqueue_tts_audio(self, SentenceType.MIDDLE, opus_datas, None, originating_generation)
                             else:
                                 opus_datas_cache.extend(opus_datas)
                         else:

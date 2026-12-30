@@ -90,6 +90,7 @@ class TTSProviderBase(ABC):
         self.tts_audio_first_sentence = True
         self.before_stop_play_files = []
         self._active_speech_generation = None
+        self._stream_speech_generation = None
 
         self.tts_text_buff = []
         self.punctuations = (
@@ -289,6 +290,7 @@ class TTSProviderBase(ABC):
                 if not tts_message_owns(self.conn, speech_generation):
                     continue
                 self._active_speech_generation = speech_generation
+                self._stream_speech_generation = speech_generation
                 mark_speech_dequeued(self.conn, speech_generation)
                 if message.sentence_type == SentenceType.FIRST:
                     from core.handle.portal_speech_turn import tts_first_may_clear_abort
@@ -333,7 +335,7 @@ class TTSProviderBase(ABC):
                                     speech_generation,
                                 )
                 elif ContentType.FILE == message.content_type:
-                    self._process_remaining_text()
+                    self._process_remaining_text(speech_generation)
                     tts_file = message.content_file
                     if tts_file and os.path.exists(tts_file):
                         audio_datas = self._process_audio_file(tts_file)
@@ -346,7 +348,7 @@ class TTSProviderBase(ABC):
                         )
 
                 if message.sentence_type == SentenceType.LAST:
-                    self._process_remaining_text()
+                    self._process_remaining_text(speech_generation)
                     enqueue_tts_audio(
                         self,
                         message.sentence_type,
@@ -475,20 +477,26 @@ class TTSProviderBase(ABC):
             os.remove(tts_file)
         return audio_datas
 
-    def _process_before_stop_play_files(self):
+    def _process_before_stop_play_files(self, speech_generation=None):
         from core.handle.portal_speech_turn import enqueue_tts_audio
 
+        generation = speech_generation
+        if generation is None:
+            generation = getattr(self, "_stream_speech_generation", None)
         for audio_datas, text in self.before_stop_play_files:
-            enqueue_tts_audio(self, SentenceType.MIDDLE, audio_datas, text)
+            enqueue_tts_audio(self, SentenceType.MIDDLE, audio_datas, text, generation)
         self.before_stop_play_files.clear()
-        enqueue_tts_audio(self, SentenceType.LAST, [], None)
+        enqueue_tts_audio(self, SentenceType.LAST, [], None, generation)
 
-    def _process_remaining_text(self):
+    def _process_remaining_text(self, speech_generation=None):
         """处理剩余的文本并生成语音
 
         Returns:
             bool: 是否成功处理了文本
         """
+        generation = speech_generation
+        if generation is None:
+            generation = getattr(self, "_stream_speech_generation", None)
         full_text = "".join(self.tts_text_buff)
         remaining_text = full_text[self.processed_chars :]
         if remaining_text:
@@ -500,7 +508,7 @@ class TTSProviderBase(ABC):
                         from core.handle.portal_speech_turn import enqueue_tts_audio
 
                         enqueue_tts_audio(
-                            self, SentenceType.MIDDLE, audio_datas, segment_text
+                            self, SentenceType.MIDDLE, audio_datas, segment_text, generation
                         )
                 else:
                     tts_file = self.to_tts(segment_text)
@@ -508,7 +516,7 @@ class TTSProviderBase(ABC):
                     from core.handle.portal_speech_turn import enqueue_tts_audio
 
                     enqueue_tts_audio(
-                        self, SentenceType.MIDDLE, audio_datas, segment_text
+                        self, SentenceType.MIDDLE, audio_datas, segment_text, generation
                     )
                 self.processed_chars += len(full_text)
                 return True
