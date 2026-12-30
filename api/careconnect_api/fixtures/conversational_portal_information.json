@@ -1,0 +1,258 @@
+{
+  "name": "Conversational Portal Information",
+  "libraryType": "care_wellness",
+  "enabled": false,
+  "description": "Inactive development template. Do not bind or activate for live Agents.",
+  "triggers": [
+    {
+      "name": "Latest blood oxygen",
+      "phrases": [
+        "What is my latest blood oxygen?",
+        "What's my oxygen level?",
+        "What is my blood oxygen?",
+        "What's my blood oxygen?",
+        "What is my oxygen level?",
+        "What's my SpO2?",
+        "How is my oxygen?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Latest heart rate",
+      "phrases": [
+        "What's my heart rate?",
+        "What is my heart rate?",
+        "What was my last heart rate?",
+        "What's my pulse?",
+        "How is my heart rate?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Latest blood pressure",
+      "phrases": [
+        "What's my blood pressure?",
+        "What is my blood pressure?",
+        "What was my last blood pressure?",
+        "How is my blood pressure?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Latest HRV",
+      "phrases": [
+        "What's my HRV?",
+        "What is my HRV?",
+        "What is my heart rate variability?",
+        "What's my heart rate variability?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Latest temperature",
+      "phrases": [
+        "What's my temperature?",
+        "What is my temperature?",
+        "What's my skin temperature?",
+        "What was my skin temperature?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Latest steps",
+      "phrases": [
+        "How many steps have I taken?",
+        "What's my step count?",
+        "How many steps did I take today?",
+        "What are my steps?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Latest activity",
+      "phrases": [
+        "What's my activity?",
+        "What is my activity?",
+        "How has my activity been?",
+        "What was my last activity?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Latest sleep",
+      "phrases": [
+        "How much did I sleep?",
+        "What's my sleep?",
+        "How much sleep did I get?",
+        "What was my sleep?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Blood oxygen this week",
+      "phrases": [
+        "How has my blood oxygen changed over the last week?",
+        "How has my oxygen been this week?",
+        "How has my blood oxygen been this week?",
+        "What's my oxygen this week?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Heart rate history",
+      "phrases": [
+        "How has my heart rate been over the last two weeks?",
+        "How has my heart rate been this week?",
+        "What has my heart rate been lately?",
+        "How has my pulse been over the last two weeks?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Heart rate and oxygen this week",
+      "phrases": [
+        "Can you explain my heart rate and oxygen together this week?",
+        "Compare my heart rate and oxygen.",
+        "What's my heart rate and oxygen?",
+        "How are my heart rate and oxygen?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Oxygen comparison",
+      "phrases": [
+        "Compare my oxygen this week to last week.",
+        "Compare my blood oxygen this week to last week.",
+        "How does my oxygen this week compare to last week?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "latest_sensor_measurement"
+        }
+      ]
+    },
+    {
+      "name": "Assigned caregivers",
+      "phrases": [
+        "Who are my assigned caregivers?",
+        "Who are my caregivers?",
+        "Who is my caregiver?",
+        "Who's my caregiver?"
+      ],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "requestMode": "conversational",
+          "informationType": "caregiver_assignment"
+        }
+      ]
+    }
+  ]
+}

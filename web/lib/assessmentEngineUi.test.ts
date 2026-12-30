@@ -101,6 +101,8 @@ test("right rail shows Latest Assessment above lower controls", () => {
 test("right panel still renders existing Care & Wellness data", () => {
   assert.match(care, /Latest Assessment/);
   assert.match(care, /latest\.riskLevel/);
+  assert.match(care, /assessment-failed/);
+  assert.match(care, /Last successful assessment/);
   assert.match(care, /latest\.confidence/);
   assert.match(care, /latest\.concerns/);
   assert.match(care, /latest\.recommendations/);
@@ -272,7 +274,7 @@ test("Care & Wellness engine wrapper still calls the existing runner", () => {
   assert.match(runner, /"options": \{"num_predict": 300, "temperature": 0\.2\}/);
   assert.match(runner, /\.order_by\(AiAgentChatHistory\.id\.asc\(\)\)/);
   assert.match(runner, /\.limit\(settings\.triage_max_messages\)/);
-  assert.match(runner, /TriageResult\("low", 0\.0, \[\], \[\]\)/);
+  assert.match(runner, /TriageResult\.unavailable\("no_source_messages"\)/);
 });
 
 test("due-check scheduler replaces global Care cron and keeps Sales off it", () => {

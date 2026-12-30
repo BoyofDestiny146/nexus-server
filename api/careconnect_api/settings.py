@@ -147,6 +147,13 @@ class Settings(BaseSettings):
     bridgingcare_execute_enabled: bool = False
     # Escalation and trigger-report JSON. Independent of scheduled assessment delivery.
     bridgingcare_event_execute_enabled: bool = False
+    # Portal information request/response. Independent of event execute.
+    # Live POST stays false until Ted authorizes integration testing.
+    bridgingcare_portal_information_execute_enabled: bool = False
+    bridgingcare_portal_information_url: str = ""
+    # Dedicated Portal information secret. Never the assessment ingest key.
+    # Do not auto-create. Missing file fails closed when live POST is enabled.
+    nexus_portal_information_secret_file: Path = CFG_DIR / "nexus-portal-information-secret-absent"
     bridgingcare_api_key_file: Path = CFG_DIR / "bridgingcare-api-key-absent"
     # Inbound M2M for GET assessment-config. Identifier is not a secret.
     # Hash file is installed by hand (bcrypt only). Do not auto-create —

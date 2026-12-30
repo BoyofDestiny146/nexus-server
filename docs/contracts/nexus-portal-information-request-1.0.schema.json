@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nexus.warehouse-13.biz/contracts/nexus-portal-information-request-1.0.schema.json",
+  "title": "Nexus Portal information request",
+  "description": "Nexus to BridgingCare request. Supported types are latest_sensor_measurement and caregiver_assignment. Optional metric, sensorType, and registeredDeviceId are allowed only with latest_sensor_measurement. Unknown fields are rejected. companionId is the stored BridgingCare companion registeredDeviceId. Live POST stays disabled until Ted authorizes integration testing.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "requestId",
+    "correlationId",
+    "companionId",
+    "accountId",
+    "clientId",
+    "informationType",
+    "generatedAt",
+    "expiresAt"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "requestId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "correlationId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "companionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "accountId": { "type": "string", "format": "uuid" },
+    "clientId": { "type": "string", "format": "uuid" },
+    "informationType": {
+      "type": "string",
+      "enum": [
+        "latest_sensor_measurement",
+        "caregiver_assignment"
+      ]
+    },
+    "metric": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "sensorType": {
+      "type": "string",
+      "enum": [
+        "j_style",
+        "bio_ev",
+        "brief",
+        "homey",
+        "smokeAlarm",
+        "doorWindow",
+        "motionDetector",
+        "heatDetector",
+        "airQualitySensor",
+        "tempHumidity",
+        "vibrationSensor",
+        "waterLeakSensor",
+        "smartButton",
+        "unknown"
+      ]
+    },
+    "registeredDeviceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "generatedAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$" },
+    "expiresAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$" },
+    "requestMode": { "type": "string", "enum": ["structured", "conversational"] },
+    "question": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "includeLatest": { "type": "boolean" },
+    "period": { "type": "string", "enum": ["latest", "today", "yesterday", "24h", "7d", "14d", "30d"] },
+    "periodFrom": { "type": "string" },
+    "periodTo": { "type": "string" }
+  }
+}

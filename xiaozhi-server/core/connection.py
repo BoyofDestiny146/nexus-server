@@ -158,6 +158,38 @@ class ConnectionHandler:
         # Last authorized knowledge lookup for this turn (internal metadata only)
         self.cc_last_knowledge = None
         self.cc_last_revel_action = None
+        # Conversational Portal: acknowledgement and answer share one speech turn.
+        self.cc_portal_pending = False
+        self.cc_portal_turn_id = None
+        self.cc_open_speech = False
+        self.cc_speech_generation = 0
+        self.cc_portal_speech_generation = None
+        self.cc_speech_session_id = None
+        self.cc_cancelled_generation = None
+        self.cc_open_speech_generation = None
+        self.cc_chat_generation = None
+        self.cc_last_transmitted_generation = None
+        self.cc_speech_delivery_states = {}
+        self.cc_speech_started_generations = set()
+        self.cc_last_queued_speech_generation = None
+        self.cc_user_turn_active = False
+        self.cc_user_turn_generation = None
+        self.cc_user_turn_awaiting_reply = False
+        self.cc_intent_reply_pending = False
+        self.cc_intent_reply_generation = None
+        self.cc_speech_state_lock = None
+
+        def _cc_mark_portal_speech(request_id: str, session_id: str | None = None) -> None:
+            try:
+                from config.careconnect_db import lookup_agent_id, mark_portal_speech_delivered
+
+                agent_id = getattr(self, "cc_agent_id", None) or lookup_agent_id(self.device_id or "")
+                if agent_id:
+                    mark_portal_speech_delivered(agent_id, request_id, session_id)
+            except Exception:
+                pass
+
+        self._cc_mark_portal_speech = _cc_mark_portal_speech
 
         self.timeout_seconds = (
             int(self.config.get("close_connection_no_voice_time", 120)) + 60
@@ -888,7 +920,7 @@ class ConnectionHandler:
         r"\b(take|takes|taking|snap|capture|grab)\b[^.?!]*\b(photo|picture|pic|snapshot|image|shot)\b"
         r"|\bwhat\s+(do|can|am)\s+(you|i)\s+(see|seeing|looking)\b"
         r"|\bwhat\s+is\s+this\b|\bwhat\s+am\s+i\s+(holding|looking at)\b"
-        r"|\bdescribe\s+(what|this|the|it)\b|\blook\s+at\s+(this|that|it)\b"
+        r"|\bdescribe\s+(this|that|what\s+you\s+see)\b|\blook\s+at\s+(this|that|it)\b"
         r"|\bcan\s+you\s+see\b",
         re.IGNORECASE,
     )
@@ -1050,29 +1082,62 @@ class ConnectionHandler:
     # careconnect: speak a standalone sentence to the device right now, without
     # an LLM round-trip, framed like a normal reply so the Watcher plays the
     # audio. Used for reminder confirmations + proactive reminder delivery.
-    def _cc_speak_now(self, text: str, log_turn: bool = True) -> None:
+    def _cc_owns_turn(self, generation: int | None, session_id: str | None = None) -> bool:
+        from core.handle.portal_speech_turn import originating_turn_owns
+
+        return originating_turn_owns(
+            self,
+            generation,
+            session_id if session_id is not None else getattr(self, "session_id", None),
+        )
+
+    def _cc_begin_server_speech(self) -> int | None:
+        from core.handle.portal_speech_turn import begin_server_speech_turn
+
+        return begin_server_speech_turn(self)
+
+    def _cc_speak_now(self, text: str, log_turn: bool = True, generation: int | None = None) -> bool:
         try:
-            if not text or self.tts is None:
-                return
+            if not text or self.tts is None or generation is None:
+                return False
+            from core.handle.portal_speech_turn import SPEECH_QUEUED, record_speech_state
+
+            if not self._cc_owns_turn(generation):
+                return False
+            if self.client_abort or self.stop_event.is_set():
+                return False
             self.llm_finish_task = False
-            self.client_abort = False
             self.sentence_id = uuid.uuid4().hex
+            speech_generation = int(generation)
+            record_speech_state(self, speech_generation, SPEECH_QUEUED)
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=self.sentence_id,
                     sentence_type=SentenceType.FIRST,
                     content_type=ContentType.ACTION,
+                    speech_generation=speech_generation,
                 )
             )
-            self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
+            self.tts.tts_one_sentence(
+                self,
+                ContentType.TEXT,
+                content_detail=text,
+                speech_generation=speech_generation,
+            )
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=self.sentence_id,
                     sentence_type=SentenceType.LAST,
                     content_type=ContentType.ACTION,
+                    speech_generation=speech_generation,
                 )
             )
+            self.cc_last_queued_speech_generation = speech_generation
             self.llm_finish_task = True
+            if not self._cc_owns_turn(generation):
+                return True
+            if self.client_abort or self.stop_event.is_set():
+                return True
             if log_turn:
                 try:
                     from config.careconnect_db import report as _cc_report
@@ -1080,8 +1145,139 @@ class ConnectionHandler:
                     _cc_report(self.device_id, getattr(self, "session_id", "") or "", 2, text)
                 except Exception:
                     pass
+            return True
         except Exception as e:
             self.logger.bind(tag=TAG).warning(f"careconnect speak_now failed: {e}")
+            queued_generation = getattr(self, "cc_last_queued_speech_generation", None)
+            fully_queued = (
+                generation is not None
+                and queued_generation is not None
+                and int(queued_generation) == int(generation)
+            )
+            if fully_queued:
+                return True
+            from core.handle.portal_speech_turn import (
+                abandon_incomplete_speech_enqueue,
+                speech_transmission_started,
+            )
+
+            if generation is not None and speech_transmission_started(self, generation):
+                return True
+            abandon_incomplete_speech_enqueue(self, generation)
+            if generation is not None and speech_transmission_started(self, generation):
+                return True
+            return False
+
+    def _cc_begin_open_speech(self, generation: int | None = None) -> bool:
+        """Start one TTS session without sending LAST / tts stop."""
+        try:
+            if self.tts is None:
+                return False
+            from core.handle.portal_speech_turn import originating_turn_owns
+
+            if generation is None or not originating_turn_owns(
+                self, generation, getattr(self, "session_id", None)
+            ):
+                return False
+            if self.client_abort or self.stop_event.is_set():
+                return False
+            self.llm_finish_task = False
+            self.sentence_id = uuid.uuid4().hex
+            self.cc_open_speech = True
+            self.cc_open_speech_generation = generation
+            from core.handle.portal_speech_turn import SPEECH_QUEUED, record_speech_state
+
+            record_speech_state(self, generation, SPEECH_QUEUED)
+            self.tts.tts_text_queue.put(
+                TTSMessageDTO(
+                    sentence_id=self.sentence_id,
+                    sentence_type=SentenceType.FIRST,
+                    content_type=ContentType.ACTION,
+                    speech_generation=generation,
+                )
+            )
+            return True
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"careconnect open speech failed: {e}")
+            self.cc_open_speech = False
+            return False
+
+    def _cc_speak_open_segment(self, text: str, log_turn: bool = True, generation: int | None = None) -> bool:
+        """Append a sentence to the active open speech session. Does not finalize."""
+        try:
+            if not text or self.tts is None:
+                return False
+            if not getattr(self, "cc_open_speech", False):
+                return False
+            from core.handle.portal_speech_turn import originating_turn_owns
+
+            open_generation = generation if generation is not None else getattr(
+                self, "cc_open_speech_generation", None
+            )
+            if open_generation is None or not originating_turn_owns(
+                self, open_generation, getattr(self, "session_id", None)
+            ):
+                return False
+            if self.client_abort or self.stop_event.is_set():
+                return False
+            self.tts.tts_one_sentence(
+                self,
+                ContentType.TEXT,
+                content_detail=text,
+                speech_generation=open_generation,
+            )
+            if log_turn:
+                try:
+                    from config.careconnect_db import report as _cc_report
+
+                    _cc_report(self.device_id, getattr(self, "session_id", "") or "", 2, text)
+                except Exception:
+                    pass
+            return True
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"careconnect open segment failed: {e}")
+            return False
+
+    def _cc_finish_open_speech(self, generation: int | None = None) -> bool:
+        """Close the active speech session so the device can return to listening."""
+        try:
+            if not getattr(self, "cc_open_speech", False):
+                return False
+            open_generation = getattr(self, "cc_open_speech_generation", None)
+            if generation is None:
+                generation = open_generation
+            if (
+                generation is None
+                or (
+                    open_generation is not None
+                    and int(generation) != int(open_generation)
+                )
+            ):
+                return False
+            if self.tts is None or self.client_abort or self.stop_event.is_set():
+                if open_generation is None or int(generation) == int(open_generation):
+                    self.cc_open_speech = False
+                    self.cc_open_speech_generation = None
+                    self.llm_finish_task = True
+                return False
+            self.llm_finish_task = True
+            self.tts.tts_text_queue.put(
+                TTSMessageDTO(
+                    sentence_id=self.sentence_id,
+                    sentence_type=SentenceType.LAST,
+                    content_type=ContentType.ACTION,
+                    speech_generation=generation,
+                )
+            )
+            self.cc_open_speech = False
+            self.cc_open_speech_generation = None
+            return True
+        except Exception as e:
+            self.cc_open_speech = False
+            self.cc_open_speech_generation = None
+            self.llm_finish_task = True
+            self.logger.bind(tag=TAG).warning(f"careconnect finish speech failed: {e}")
+            return False
 
     async def _cc_reminder_loop(self):
         """Per-connection medication/reminder delivery. Every ~20s, speak any
@@ -1104,9 +1300,19 @@ class ConnectionHandler:
             while not self.stop_event.is_set():
                 try:
                     for r in _cc_rem.due_reminders(agent_id):
-                        # wait out any active turn so we don't talk over the user
+                        # wait out any active user turn so we don't talk over the user
+                        from core.handle.portal_speech_turn import server_speech_blocked
+
                         waited = 0
-                        while self.client_is_speaking and waited < 30 and not self.stop_event.is_set():
+                        while (
+                            server_speech_blocked(self)
+                            and waited < 30
+                            and not self.stop_event.is_set()
+                        ):
+                            from core.handle.portal_speech_turn import session_can_speak
+
+                            if not session_can_speak(self):
+                                break
                             await asyncio.sleep(1)
                             waited += 1
                         if self.stop_event.is_set():
@@ -1119,8 +1325,47 @@ class ConnectionHandler:
                         else:
                             body = (f"{lead}this is your reminder to {task}." if lead
                                     else f"This is your reminder to {task}.")
-                        self._cc_speak_now(body[0].upper() + body[1:])
-                        _cc_rem.mark_fired(agent_id, r.get("id"))
+                        reminder_id = r.get("id")
+                        if not reminder_id or not _cc_rem.claim_reminder(agent_id, reminder_id):
+                            continue
+                        spoken = False
+                        generation = None
+                        try:
+                            generation = self._cc_begin_server_speech()
+                            if generation is not None:
+                                spoken = bool(
+                                    self._cc_speak_now(
+                                        body[0].upper() + body[1:],
+                                        generation=generation,
+                                    )
+                                )
+                        except Exception:
+                            spoken = False
+                        transmitted = False
+                        no_retry = False
+                        if spoken and generation is not None:
+                            from core.handle.portal_speech_turn import (
+                                SPEECH_TRANSMITTED,
+                                SPEECH_TRANSMITTING,
+                                SPEECH_UNCERTAIN,
+                                speech_transmission_started,
+                                wait_for_owned_transmission,
+                            )
+
+                            outcome = await wait_for_owned_transmission(self, generation)
+                            transmitted = outcome == SPEECH_TRANSMITTED
+                            no_retry = (
+                                transmitted
+                                or outcome in {SPEECH_TRANSMITTING, SPEECH_UNCERTAIN}
+                                or speech_transmission_started(self, generation)
+                            )
+                        if no_retry:
+                            # Owned transmission only is not enough to retry:
+                            # partial send or uncertain playback also must not retry.
+                            # Firmware does not confirm playback.
+                            _cc_rem.mark_fired(agent_id, reminder_id)
+                        else:
+                            _cc_rem.release_reminder_claim(agent_id, reminder_id)
                         await asyncio.sleep(2)
                     first_pass = False
                 except Exception as e:
@@ -1241,7 +1486,17 @@ class ConnectionHandler:
                 f"careconnect post photo turn failed (non-fatal): {e}"
             )
 
-    def chat(self, query, tool_call=False, depth=0):
+    def chat(self, query, tool_call=False, depth=0, generation=None, session_id=None):
+        # Immutable originating identity. Never adopt a newer shared generation.
+        chat_generation = generation
+        chat_session_id = session_id if session_id is not None else getattr(self, "session_id", None)
+        if chat_generation is None:
+            return None
+        if (
+            int(chat_generation) > 0
+            and not self._cc_owns_turn(chat_generation, chat_session_id)
+        ):
+            return None
         self.logger.bind(tag=TAG).info(f"大模型收到用户消息: {query}")
         self.llm_finish_task = False
 
@@ -1261,7 +1516,20 @@ class ConnectionHandler:
                     "组件未就绪，放弃本轮对话 (tts=%s llm=%s)"
                     % (self.tts is not None, self.llm is not None)
                 )
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+
+                complete_user_reply_wait(self, chat_generation)
                 return None
+        if (
+            chat_generation is not None
+            and int(chat_generation) > 0
+            and not self._cc_owns_turn(chat_generation, chat_session_id)
+        ):
+            self.llm_finish_task = True
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+            complete_user_reply_wait(self, chat_generation)
+            return None
 
         # careconnect: keyword-triggered camera. llama3.1 with nointent will not
         # emit the self.camera.take_photo MCP call (it just *says* it took one).
@@ -1275,10 +1543,11 @@ class ConnectionHandler:
         # LLM speak a short farewell, then close the session so the device stops
         # listening and returns to standby (re-wake by saying "Jarvis").
         if not tool_call and depth == 0 and not _cc_camera and self._cc_is_goodbye(query):
-            self.close_after_chat = True
-            self.logger.bind(tag=TAG).info(
-                f"careconnect goodbye detected ({query!r}) -> closing after farewell"
-            )
+            if chat_generation is None or self._cc_owns_turn(chat_generation, chat_session_id):
+                self.close_after_chat = True
+                self.logger.bind(tag=TAG).info(
+                    f"careconnect goodbye detected ({query!r}) -> closing after farewell"
+                )
 
         # careconnect: capture a spoken reminder ("remind me to ... at ...").
         # Handled deterministically (no LLM) so the time is parsed reliably and
@@ -1288,6 +1557,15 @@ class ConnectionHandler:
                 from config import reminders as _cc_rem
 
                 if _cc_rem.is_reminder_request(query):
+                    if (
+                        chat_generation is not None
+                        and int(chat_generation) > 0
+                        and not self._cc_owns_turn(chat_generation, chat_session_id)
+                    ):
+                        self.llm_finish_task = True
+                        from core.handle.portal_speech_turn import complete_user_reply_wait
+                        complete_user_reply_wait(self, chat_generation)
+                        return None
                     self.dialogue.put(Message(role="user", content=query))
                     agent_id = None
                     try:
@@ -1296,7 +1574,17 @@ class ConnectionHandler:
                     except Exception:
                         agent_id = None
                     parsed = _cc_rem.parse_reminder(query) if agent_id else None
+                    speak_generation = (
+                        chat_generation if chat_generation and int(chat_generation) > 0 else None
+                    )
                     if agent_id and parsed:
+                        if speak_generation is not None and not self._cc_owns_turn(
+                            speak_generation, chat_session_id
+                        ):
+                            self.llm_finish_task = True
+                            from core.handle.portal_speech_turn import complete_user_reply_wait
+                            complete_user_reply_wait(self, chat_generation)
+                            return None
                         _cc_rem.add_reminder(
                             agent_id, parsed["text"], parsed["due_at"], parsed["recurring"]
                         )
@@ -1311,30 +1599,57 @@ class ConnectionHandler:
                             f"careconnect reminder set: agent={agent_id[:8]} "
                             f"text={parsed['text']!r} due={parsed['due_at']} rec={parsed['recurring']}"
                         )
-                        self._cc_speak_now(msg)
+                        self._cc_speak_now(msg, generation=speak_generation)
                     elif agent_id:
                         self._cc_speak_now(
-                            "I can set that reminder for you. When would you like me to remind you?"
+                            "I can set that reminder for you. When would you like me to remind you?",
+                            generation=speak_generation,
                         )
                     else:
                         self._cc_speak_now(
-                            "I'd be glad to remind you, but this device isn't linked to a profile yet."
+                            "I'd be glad to remind you, but this device isn't linked to a profile yet.",
+                            generation=speak_generation,
                         )
+                    self.llm_finish_task = True
+                    from core.handle.portal_speech_turn import complete_user_reply_wait
+                    complete_user_reply_wait(self, chat_generation)
                     return None
             except Exception as e:
                 self.logger.bind(tag=TAG).warning(f"careconnect reminder capture failed: {e}")
 
         if not tool_call:
+            if (
+                chat_generation is not None
+                and int(chat_generation) > 0
+                and not self._cc_owns_turn(chat_generation, chat_session_id)
+            ):
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
+                return None
             self.dialogue.put(Message(role="user", content=query))
 
         # 为最顶层时新建会话ID和发送FIRST请求
         if depth == 0:
+            if (
+                chat_generation is not None
+                and int(chat_generation) > 0
+                and not self._cc_owns_turn(chat_generation, chat_session_id)
+            ):
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
+                return None
             self.sentence_id = str(uuid.uuid4().hex)
+            from core.handle.portal_speech_turn import SPEECH_QUEUED, record_speech_state
+
+            record_speech_state(self, chat_generation, SPEECH_QUEUED)
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=self.sentence_id,
                     sentence_type=SentenceType.FIRST,
                     content_type=ContentType.ACTION,
+                    speech_generation=chat_generation,
                 )
             )
 
@@ -1342,13 +1657,33 @@ class ConnectionHandler:
         # then capture + describe, post the photo into the dashboard conversation,
         # and hand the description to the LLM so the spoken reply is natural.
         if _cc_camera:
+            speak_generation = (
+                chat_generation if chat_generation and int(chat_generation) > 0 else None
+            )
+            if speak_generation is not None and not self._cc_owns_turn(
+                speak_generation, chat_session_id
+            ):
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
+                return None
             try:
                 self.tts.tts_one_sentence(
-                    self, ContentType.TEXT, content_detail="Okay, let me take a look."
+                    self,
+                    ContentType.TEXT,
+                    content_detail="Okay, let me take a look.",
+                    speech_generation=speak_generation,
                 )
             except Exception:
                 pass
             _shot = self._cc_capture_and_describe(query)
+            if speak_generation is not None and not self._cc_owns_turn(
+                speak_generation, chat_session_id
+            ):
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
+                return None
             if _shot and _shot.get("ok") and _shot.get("description"):
                 self._cc_post_photo_turn(_shot.get("photo_url"), _shot["description"])
                 self.dialogue.put(
@@ -1362,18 +1697,26 @@ class ConnectionHandler:
                     )
                 )
             else:
-                # device camera couldn't capture — apologize gently instead of
-                # narrating the raw error JSON.
-                self.dialogue.put(
-                    Message(
-                        role="user",
-                        content=(
-                            "[The camera could not take a photo just now. In one "
-                            "short, warm sentence, gently let them know and suggest "
-                            "trying again in a moment.]"
-                        ),
+                # Do not ask the model to invent a scene, and do not speak the
+                # device or upload error.
+                from core.utils.resident_speech import SAFE_CAMERA_UNAVAILABLE
+
+                try:
+                    self.tts.tts_one_sentence(
+                        self,
+                        ContentType.TEXT,
+                        content_detail=SAFE_CAMERA_UNAVAILABLE,
+                        speech_generation=speak_generation,
                     )
+                except Exception:
+                    pass
+                self.dialogue.put(
+                    Message(role="assistant", content=SAFE_CAMERA_UNAVAILABLE)
                 )
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
+                return None
 
         # Define intent functions
         functions = None
@@ -1389,6 +1732,15 @@ class ConnectionHandler:
                     self.memory.query_memory(query), self.loop
                 )
                 memory_str = future.result()
+            if (
+                chat_generation is not None
+                and int(chat_generation) > 0
+                and not self._cc_owns_turn(chat_generation, chat_session_id)
+            ):
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
+                return None
 
             # careconnect: cap generation length per the device's verbosity
             # setting (brief|normal|detailed). The Ollama provider maps
@@ -1405,6 +1757,15 @@ class ConnectionHandler:
                 llm_messages = self._cc_ground_calendar_messages(query, llm_messages)
                 llm_messages = self._cc_ground_llm_messages(query, llm_messages)
                 self._cc_maybe_knowledge_revel(query)
+            if (
+                chat_generation is not None
+                and int(chat_generation) > 0
+                and not self._cc_owns_turn(chat_generation, chat_session_id)
+            ):
+                self.llm_finish_task = True
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+                complete_user_reply_wait(self, chat_generation)
+                return None
             if self.intent_type == "function_call" and functions is not None:
                 # 使用支持functions的streaming接口
                 llm_responses = self.llm.response_with_functions(
@@ -1421,6 +1782,10 @@ class ConnectionHandler:
                 )
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"LLM 处理出错 {query}: {e}")
+            self.llm_finish_task = True
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+
+            complete_user_reply_wait(self, chat_generation)
             return None
 
         # 处理流式响应
@@ -1429,10 +1794,24 @@ class ConnectionHandler:
         function_id = None
         function_arguments = ""
         content_arguments = ""
-        self.client_abort = False
+        if (
+            chat_generation is not None
+            and int(chat_generation) > 0
+            and not self._cc_owns_turn(chat_generation, chat_session_id)
+        ):
+            self.llm_finish_task = True
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+            complete_user_reply_wait(self, chat_generation)
+            return None
         emotion_flag = True
         for response in llm_responses:
             if self.client_abort:
+                break
+            if (
+                chat_generation is not None
+                and int(chat_generation) > 0
+                and not self._cc_owns_turn(chat_generation, chat_session_id)
+            ):
                 break
             if self.intent_type == "function_call" and functions is not None:
                 content, tools_call = response
@@ -1466,6 +1845,26 @@ class ConnectionHandler:
                 emotion_flag = False
 
             if content is not None and len(content) > 0:
+                from core.utils.resident_speech import looks_like_provider_error, safe_spoken_reply
+
+                if looks_like_provider_error(content) or looks_like_provider_error(
+                    "".join(response_message) + content
+                ):
+                    self.logger.bind(tag=TAG).warning(
+                        "blocked provider error text from spoken reply"
+                    )
+                    content = safe_spoken_reply(content)
+                    response_message = [content]
+                    self.tts.tts_text_queue.put(
+                        TTSMessageDTO(
+                            sentence_id=self.sentence_id,
+                            sentence_type=SentenceType.MIDDLE,
+                            content_type=ContentType.TEXT,
+                            content_detail=content,
+                            speech_generation=chat_generation,
+                        )
+                    )
+                    break
                 if not tool_call_flag:
                     # careconnect: stop after N COMPLETE sentences so the spoken
                     # reply stays short and is never cut mid-word (llama3.1
@@ -1487,6 +1886,7 @@ class ConnectionHandler:
                                         sentence_type=SentenceType.MIDDLE,
                                         content_type=ContentType.TEXT,
                                         content_detail=_send,
+                                        speech_generation=chat_generation,
                                     )
                                 )
                             break
@@ -1497,6 +1897,7 @@ class ConnectionHandler:
                             sentence_type=SentenceType.MIDDLE,
                             content_type=ContentType.TEXT,
                             content_detail=content,
+                            speech_generation=chat_generation,
                         )
                     )
         # 处理function call
@@ -1545,11 +1946,37 @@ class ConnectionHandler:
                     ),
                     self.loop,
                 ).result()
-                self._handle_function_result(result, function_call_data, depth=depth)
+                if (
+                    chat_generation is not None
+                    and int(chat_generation) > 0
+                    and not self._cc_owns_turn(chat_generation, chat_session_id)
+                ):
+                    self.llm_finish_task = True
+                    from core.handle.portal_speech_turn import complete_user_reply_wait
+                    complete_user_reply_wait(self, chat_generation)
+                    return None
+                self._handle_function_result(
+                    result,
+                    function_call_data,
+                    depth=depth,
+                    generation=chat_generation,
+                    session_id=chat_session_id,
+                )
 
         # 存储对话内容
+        if (
+            chat_generation is not None
+            and int(chat_generation) > 0
+            and not self._cc_owns_turn(chat_generation, chat_session_id)
+        ):
+            self.llm_finish_task = True
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+            complete_user_reply_wait(self, chat_generation)
+            return None
         if len(response_message) > 0:
-            text_buff = "".join(response_message)
+            from core.utils.resident_speech import assistant_context_text
+
+            text_buff = assistant_context_text("".join(response_message))
             self.tts_MessageText = text_buff
             self.dialogue.put(Message(role="assistant", content=text_buff))
         if depth == 0:
@@ -1558,9 +1985,13 @@ class ConnectionHandler:
                     sentence_id=self.sentence_id,
                     sentence_type=SentenceType.LAST,
                     content_type=ContentType.ACTION,
+                    speech_generation=chat_generation,
                 )
             )
         self.llm_finish_task = True
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(self, chat_generation)
         # 使用lambda延迟计算，只有在DEBUG级别时才执行get_llm_dialogue()
         self.logger.bind(tag=TAG).debug(
             lambda: json.dumps(
@@ -1570,10 +2001,25 @@ class ConnectionHandler:
 
         return True
 
-    def _handle_function_result(self, result, function_call_data, depth):
+    def _handle_function_result(
+        self, result, function_call_data, depth, generation=None, session_id=None
+    ):
+        if generation is None or (
+            int(generation) > 0
+            and not self._cc_owns_turn(generation, session_id)
+        ):
+            return
         if result.action == Action.RESPONSE:  # 直接回复前端
             text = result.response
-            self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
+            try:
+                self.tts.tts_one_sentence(
+                    self,
+                    ContentType.TEXT,
+                    content_detail=text,
+                    speech_generation=generation,
+                )
+            except Exception:
+                pass
             self.dialogue.put(Message(role="assistant", content=text))
         elif result.action == Action.REQLLM:  # 调用函数后再请求llm生成回复
             text = result.result
@@ -1607,10 +2053,24 @@ class ConnectionHandler:
                         content=text,
                     )
                 )
-                self.chat(text, tool_call=True, depth=depth + 1)
+                self.chat(
+                    text,
+                    tool_call=True,
+                    depth=depth + 1,
+                    generation=generation,
+                    session_id=session_id,
+                )
         elif result.action == Action.NOTFOUND or result.action == Action.ERROR:
             text = result.response if result.response else result.result
-            self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
+            try:
+                self.tts.tts_one_sentence(
+                    self,
+                    ContentType.TEXT,
+                    content_detail=text,
+                    speech_generation=generation,
+                )
+            except Exception:
+                pass
             self.dialogue.put(Message(role="assistant", content=text))
         else:
             pass
@@ -1782,7 +2242,14 @@ class ConnectionHandler:
         """Chat with the user and then close the connection"""
         try:
             # Use the existing chat method
-            self.chat(text)
+            current = getattr(self, "cc_speech_generation", None)
+            if current is None:
+                return
+            self.chat(
+                text,
+                generation=int(current),
+                session_id=getattr(self, "session_id", None),
+            )
 
             # After chat is complete, close the connection
             self.close_after_chat = True

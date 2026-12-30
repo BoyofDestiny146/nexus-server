@@ -9,6 +9,7 @@ from core.utils.tts import MarkdownCleaner
 from config.logger import setup_logging
 from core.utils import opus_encoder_utils
 from core.utils.util import check_model_key
+from core.handle.portal_speech_turn import enqueue_tts_audio
 from core.providers.tts.base import TTSProviderBase
 from core.providers.tts.dto.dto import SentenceType, ContentType, InterfaceType
 from asyncio import Task
@@ -204,8 +205,26 @@ class TTSProvider(TTSProviderBase):
                     f"收到TTS任务｜{message.sentence_type.name} ｜ {message.content_type.name} | 会话ID: {self.conn.sentence_id}"
                 )
 
+                from core.handle.portal_speech_turn import (
+                    enqueue_tts_audio,
+                    mark_speech_dequeued,
+                    tts_message_owns,
+                )
+
+                speech_generation = getattr(message, "speech_generation", None)
+                if not tts_message_owns(self.conn, speech_generation):
+                    continue
+                self._active_speech_generation = speech_generation
+                self._stream_speech_generation = speech_generation
+                mark_speech_dequeued(self.conn, speech_generation)
+
                 if message.sentence_type == SentenceType.FIRST:
-                    self.conn.client_abort = False
+                    from core.handle.portal_speech_turn import tts_first_may_clear_abort
+
+                    if tts_first_may_clear_abort(
+                        self.conn, getattr(message, "speech_generation", None)
+                    ):
+                        self.conn.client_abort = False
 
                 if self.conn.client_abort:
                     try:
@@ -425,6 +444,7 @@ class TTSProvider(TTSProviderBase):
         opus_datas_cache = []
         is_first_sentence = True
         first_sentence_segment_count = 0  # 添加计数器
+        originating_generation = getattr(self, "_stream_speech_generation", None)
         try:
             session_finished = False  # 标记会话是否正常结束
             while not self.conn.stop_event.is_set():
@@ -442,9 +462,7 @@ class TTSProvider(TTSProviderBase):
                         json_data = json.loads(res.payload.decode("utf-8"))
                         self.tts_text = json_data.get("text", "")
                         logger.bind(tag=TAG).debug(f"句子语音生成开始: {self.tts_text}")
-                        self.tts_audio_queue.put(
-                            (SentenceType.FIRST, [], self.tts_text)
-                        )
+                        enqueue_tts_audio(self, SentenceType.FIRST, [], self.tts_text, originating_generation)
                         opus_datas_cache = []
                         first_sentence_segment_count = 0  # 重置计数器
                     elif (
@@ -459,9 +477,7 @@ class TTSProvider(TTSProviderBase):
                         if is_first_sentence:
                             first_sentence_segment_count += 1
                             if first_sentence_segment_count <= 6:
-                                self.tts_audio_queue.put(
-                                    (SentenceType.MIDDLE, opus_datas, None)
-                                )
+                                enqueue_tts_audio(self, SentenceType.MIDDLE, opus_datas, None, originating_generation)
                             else:
                                 opus_datas_cache.extend(opus_datas)
                         else:
@@ -471,14 +487,12 @@ class TTSProvider(TTSProviderBase):
                         logger.bind(tag=TAG).info(f"句子语音生成成功：{self.tts_text}")
                         if not is_first_sentence or first_sentence_segment_count > 10:
                             # 发送缓存的数据
-                            self.tts_audio_queue.put(
-                                (SentenceType.MIDDLE, opus_datas_cache, None)
-                            )
+                            enqueue_tts_audio(self, SentenceType.MIDDLE, opus_datas_cache, None, originating_generation)
                         # 第一句话结束后，将标志设置为False
                         is_first_sentence = False
                     elif res.optional.event == EVENT_SessionFinished:
                         logger.bind(tag=TAG).debug(f"会话结束～～")
-                        self._process_before_stop_play_files()
+                        self._process_before_stop_play_files(originating_generation)
                         session_finished = True
                         break
                 except websockets.ConnectionClosed:

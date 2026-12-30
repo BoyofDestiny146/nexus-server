@@ -118,6 +118,8 @@ class TestIn(BaseModel):
     deviceMac: str | None = Field(default=None, max_length=32)
     dryRun: bool = True
     messageId: int | None = None
+    sessionId: str | None = Field(default=None, max_length=80)
+    sessionConnected: bool = True
 
 
 class ApproveIn(BaseModel):
@@ -134,6 +136,9 @@ class VoiceIn(BaseModel):
     agentId: str = Field(min_length=1, max_length=32)
     deviceMac: str | None = Field(default=None, max_length=32)
     messageId: int | None = None
+    sessionId: str | None = Field(default=None, max_length=80)
+    sessionConnected: bool = True
+    previewOnly: bool = False
 
 
 class EnabledIn(BaseModel):
@@ -168,7 +173,74 @@ async def library_meta(
             "care_wellness_assessment",
             "caregiver_notification",
             "portal_information",
+            "portal_information_request",
         ],
+        "portalInformationTypes": [
+            "latest_sensor_measurement",
+            "caregiver_assignment",
+        ],
+        "portalInformationTypesProvisional": False,
+        "portalSensorTypes": [
+            "j_style",
+            "bio_ev",
+            "brief",
+            "homey",
+            "smokeAlarm",
+            "doorWindow",
+            "motionDetector",
+            "heatDetector",
+            "airQualitySensor",
+            "tempHumidity",
+            "vibrationSensor",
+            "waterLeakSensor",
+            "smartButton",
+            "unknown",
+        ],
+        "portalSensorTypeLabels": {
+            "j_style": "J-Style",
+            "bio_ev": "Bio-EV",
+            "brief": "Brief",
+            "homey": "Homey",
+            "smokeAlarm": "Smoke alarm",
+            "doorWindow": "Door / window",
+            "motionDetector": "Motion detector",
+            "heatDetector": "Heat detector",
+            "airQualitySensor": "Air quality sensor",
+            "tempHumidity": "Temperature / humidity",
+            "vibrationSensor": "Vibration sensor",
+            "waterLeakSensor": "Water leak sensor",
+            "smartButton": "Smart button",
+            "unknown": "Unknown",
+        },
+        "portalMetrics": {
+            "j_style": [
+                "heartRate", "bloodPressure", "spo2", "skinTemperatureC", "hrv", "steps",
+                "battery", "calories", "distance", "charging", "activity", "sleep",
+            ],
+            "bio_ev": [
+                "briefTemperature", "briefHumidity", "sensorTemperature", "remainingBattery",
+                "positionForwardBackward", "positionLeftRight", "positionRotation", "activityStatus",
+                "nh3DensityPpm", "fallDetected", "minG", "impactG", "lowGDurationMs",
+                "impactAfterLowGMs", "pitchDelta", "rollDelta", "settleDelayMs", "settledMeanG",
+                "settledStdG", "settledPitch", "settledRoll",
+            ],
+            "brief": [
+                "briefTemperature", "briefHumidity", "sensorTemperature", "remainingBattery",
+                "positionForwardBackward", "positionLeftRight", "positionRotation", "activityStatus",
+                "nh3DensityPpm", "fallDetected", "minG", "impactG", "lowGDurationMs",
+                "impactAfterLowGMs", "pitchDelta", "rollDelta", "settleDelayMs", "settledMeanG",
+                "settledStdG", "settledPitch", "settledRoll",
+            ],
+            "homey": [
+                "measure_temperature", "measure_humidity", "measure_battery", "alarm_motion",
+                "alarm_contact", "alarm_smoke", "alarm_heat", "alarm_water", "alarm_tamper",
+                "alarm_generic", "measure_luminance", "measure_pressure", "measure_co2",
+                "measure_pm25", "measure_tvoc", "measure_noise", "measure_gust_strength",
+                "measure_wind_strength", "measure_ultraviolet", "measure_gust_angle",
+                "measure_wind_angle", "measure_rain",
+            ],
+        },
+        "portalMetricsPendingHenry": False,
         "futureActionTypes": ["external_integration"],
     }
 
@@ -437,15 +509,19 @@ async def test_agent_triggers(
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     await assert_can_access_agent(db, user, agent_id)
-    return await evaluate_utterance(
+    from ..conversation_triggers import evaluate_conversation_turn
+
+    return await evaluate_conversation_turn(
         db,
         utterance=payload.utterance,
         agent_id=agent_id,
+        session_id=payload.sessionId,
         device_mac=payload.deviceMac,
         source="admin_test",
         dry_run=payload.dryRun,
         execute=True,
         message_id=payload.messageId,
+        session_connected=payload.sessionConnected,
     )
 
 
@@ -508,13 +584,85 @@ async def internal_evaluate_trigger(
     payload: VoiceIn,
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    return await evaluate_utterance(
+    from ..conversation_triggers import evaluate_conversation_turn
+
+    return await evaluate_conversation_turn(
         db,
         utterance=payload.utterance,
         agent_id=payload.agentId,
+        session_id=payload.sessionId,
         device_mac=payload.deviceMac,
         source="voice",
+        dry_run=bool(payload.previewOnly),
+        execute=not bool(payload.previewOnly),
+        message_id=payload.messageId,
+        session_connected=payload.sessionConnected,
+        preview_only=bool(payload.previewOnly),
+    )
+
+
+class PortalSpeechDeliveredIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agentId: str = Field(min_length=1, max_length=32)
+    requestId: str = Field(min_length=1, max_length=64)
+    sessionId: str | None = Field(default=None, max_length=80)
+
+
+@router.post(
+    "/internal/portal-information/speech-delivered",
+    response_model=None,
+    dependencies=[Depends(require_internal_token)],
+)
+async def internal_portal_speech_delivered(
+    payload: PortalSpeechDeliveredIn,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    from ..portal_information_request import mark_portal_speech_delivered
+
+    result = await mark_portal_speech_delivered(
+        db,
+        request_id=payload.requestId,
+        agent_id=payload.agentId,
+        session_id=payload.sessionId,
+    )
+    await db.commit()
+    return result
+
+
+class ConversationTurnIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    utterance: str = Field(min_length=1, max_length=1024)
+    agentId: str = Field(min_length=1, max_length=32)
+    sessionId: str | None = Field(default=None, max_length=80)
+    deviceMac: str | None = Field(default=None, max_length=32)
+    messageId: int | None = None
+    sessionConnected: bool = True
+    agentType: str | None = Field(default=None, max_length=16)
+
+
+@router.post(
+    "/internal/conversation/turn",
+    response_model=None,
+    dependencies=[Depends(require_internal_token)],
+)
+async def internal_conversation_turn(
+    payload: ConversationTurnIn,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    from ..conversation_triggers import evaluate_conversation_turn
+
+    return await evaluate_conversation_turn(
+        db,
+        utterance=payload.utterance,
+        agent_id=payload.agentId,
+        session_id=payload.sessionId,
+        device_mac=payload.deviceMac,
+        source="conversation",
         dry_run=False,
         execute=True,
         message_id=payload.messageId,
+        agent_type=payload.agentType,
+        session_connected=payload.sessionConnected,
     )

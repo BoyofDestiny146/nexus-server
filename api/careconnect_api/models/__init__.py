@@ -140,7 +140,8 @@ class AiMedicalAssessment(Base):
     )
     agent_id: Mapped[str] = mapped_column(String(32), index=True)
     for_date: Mapped[Date] = mapped_column(Date, index=True)
-    risk_level: Mapped[str] = mapped_column(String(16))  # low / moderate / elevated / urgent
+    risk_level: Mapped[str | None] = mapped_column(String(16), nullable=True)  # low / moderate / elevated / urgent
+    status: Mapped[str] = mapped_column(String(16), default="completed", server_default="completed")
     confidence: Mapped[float | None] = mapped_column(Numeric(4, 3))
     concerns_json: Mapped[str | None] = mapped_column(Text)  # JSON array of strings
     recommendations_json: Mapped[str | None] = mapped_column(Text)
@@ -1140,5 +1141,142 @@ class CcBridgingcareEvent(Base):
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     response_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+
+
+class CcPortalInformationRequest(Base):
+    """Server-side association for one Portal information request.
+
+    Organization, resident, agent, and session ids are stored here. Speech
+    routing uses this row. Model or speech-supplied ids are ignored.
+    """
+
+    __tablename__ = "cc_portal_information_request"
+    __table_args__ = (
+        UniqueConstraint("request_id", name="uq_cc_portal_info_request_id"),
+        UniqueConstraint("correlation_id", name="uq_cc_portal_info_correlation"),
+        Index("idx_cc_portal_info_agent", "agent_id"),
+        Index("idx_cc_portal_info_session", "conversation_session_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    request_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    organization_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    authorized_resident_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    agent_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    agent_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    conversation_session_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    information_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    metric: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sensor_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    device_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    account_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    client_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    companion_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    spoken_text: Mapped[str | None] = mapped_column(String(800), nullable=True)
+    speech_delivered: Mapped[int] = mapped_column(SmallInteger, default=0)
+    response_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+
+
+class CcAgentPortalAuthorization(Base):
+    """Per-Agent live Portal information execution authorization.
+
+    Default is disabled. Binding or copying a Trigger Library never writes
+    this row. Live POST requires this flag and the global execute switch.
+    """
+
+    __tablename__ = "cc_agent_portal_authorization"
+    __table_args__ = (
+        UniqueConstraint("agent_id", name="uq_cc_agent_portal_auth_agent"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    agent_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    enabled: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    authorized_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class CcPortalTestAssociation(Base):
+    """Temporary synthetic Portal association. Does not replace a resident map.
+
+    Unique on agent and companion. Staging-only, explicitly authorized, and
+    expired rows are rejected. A failed association never falls back to the
+    Agent's resident mapping.
+    """
+
+    __tablename__ = "cc_portal_test_association"
+    __table_args__ = (
+        UniqueConstraint("agent_id", name="uq_cc_portal_test_agent"),
+        UniqueConstraint("companion_id", name="uq_cc_portal_test_companion"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    agent_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    companion_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    account_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    client_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    designated_device_mac: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    authorized: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    staging_only: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class CcPortalExecutionSetting(Base):
+    """Administrator setting for global Portal information execution.
+
+    Default is disabled. Missing or invalid rows fail closed. Live POST also
+    requires the deployment environment interlock.
+    """
+
+    __tablename__ = "cc_portal_execution_setting"
+    __table_args__ = (
+        UniqueConstraint("setting_key", name="uq_cc_portal_execution_setting_key"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    setting_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    enabled: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    updated_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    updated_by_username: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class CcPortalExecutionAudit(Base):
+    """Enable and disable audit for global Portal execution. No credentials."""
+
+    __tablename__ = "cc_portal_execution_audit"
+    __table_args__ = (
+        Index("idx_cc_portal_execution_audit_created", "created_at"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    enabled: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    changed_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    changed_by_username: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+
 
 

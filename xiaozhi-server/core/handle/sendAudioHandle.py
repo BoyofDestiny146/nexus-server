@@ -31,7 +31,16 @@ def _careconnect_persist(conn, chat_type: int, text: str) -> None:
             pass
 
 
-async def sendAudioMessage(conn, sentenceType, audios, text):
+async def sendAudioMessage(conn, sentenceType, audios, text, speech_generation=None):
+    from core.handle.portal_speech_turn import (
+        claim_owned_transmission,
+        mark_owned_transmission_completed,
+        tts_message_owns,
+    )
+
+    if not claim_owned_transmission(conn, speech_generation):
+        return
+
     # 发送句子开始消息
     conn.logger.bind(tag=TAG).info(f"发送音频消息: {sentenceType}, {text}")
 
@@ -55,8 +64,11 @@ async def sendAudioMessage(conn, sentenceType, audios, text):
 
     # 发送结束消息（如果是最后一个文本）
     if conn.llm_finish_task and sentenceType == SentenceType.LAST:
+        if not tts_message_owns(conn, speech_generation):
+            return
         await send_tts_message(conn, "stop", None)
         conn.client_is_speaking = False
+        mark_owned_transmission_completed(conn, speech_generation)
         if conn.close_after_chat:
             await conn.close()
 

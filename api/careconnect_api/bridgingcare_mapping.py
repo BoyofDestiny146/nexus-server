@@ -4,10 +4,13 @@
 id is ``795e977e58784702a3b7e309889fbc61``. Assessments stay on that row.
 
 Betty is the Bridging Care *companion*, never an ``ai_agent`` and never an
-assessment owner. A companion id may be an ``Nx-`` registration id or the
-device MAC Bridging Care stored as ``registeredDeviceId``. Organization id
-and CareConnect public client id are never accepted as Bridging Care
-account or client UUIDs.
+assessment owner. Assessment and escalation companion ids keep the existing
+``Nx-`` or MAC registration pattern. Portal information uses the verified
+stored BridgingCare ``registeredDeviceId`` up to 64 characters and does not
+require an ``Nx-`` pattern or rewrite the stored id. Organization id and
+CareConnect public client id are never accepted as Bridging Care account or
+client UUIDs. A syntactically valid companion id alone never establishes
+authorization.
 """
 from __future__ import annotations
 
@@ -26,6 +29,8 @@ NEXUS_AGENT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 COMPANION_ID_RE = re.compile(
     r"^(?:Nx-[A-Za-z0-9]+|(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})$"
 )
+MAC_ID_RE = re.compile(r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+STORED_COMPANION_ID_MAX = 64
 
 # Live Orin Nexus client (assessment owner). Not inserted by this module.
 BILL_BOB_DISPLAY_NAME = "Bill Bob"
@@ -44,7 +49,29 @@ def is_nexus_agent_id(value: str | None) -> bool:
 
 
 def is_companion_registration_id(value: str | None) -> bool:
+    """Assessment, escalation, and MAC-or-Nx registration identifiers."""
     return bool(value and COMPANION_ID_RE.fullmatch(str(value).strip()))
+
+
+def is_physical_device_mac(value: str | None) -> bool:
+    """Physical device MAC identification. Separate from Portal companion ids."""
+    return bool(value and MAC_ID_RE.fullmatch(str(value).strip()))
+
+
+def is_stored_companion_id(value: str | None) -> bool:
+    """Portal companion identity: verified stored registeredDeviceId, max 64.
+
+    Does not require an Nx- pattern and does not rewrite the stored id.
+    Syntax alone is not authorization.
+    """
+    raw = str(value or "").strip()
+    if not raw or len(raw) > STORED_COMPANION_ID_MAX:
+        return False
+    if any(ord(char) < 32 or ord(char) == 127 for char in raw):
+        return False
+    if is_nexus_agent_id(raw):
+        return False
+    return True
 
 
 def is_uuid(value: str | None) -> bool:
@@ -56,6 +83,17 @@ def is_uuid(value: str | None) -> bool:
     except (TypeError, ValueError):
         return False
     return True
+
+
+def canonical_uuid(value: str | None) -> str | None:
+    """Return the canonical UUID form, or None when the value is not a UUID."""
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    try:
+        return str(uuid.UUID(raw))
+    except (TypeError, ValueError):
+        return None
 
 
 def assert_expected_name_is_client(*, expected_agent_name: str | None, companion_id: str) -> None:
@@ -82,7 +120,7 @@ def assert_distinct_identities(
     """Refuse known identity collisions before a mapping is stored."""
     if not is_nexus_agent_id(agent_id):
         raise APIException(400, "nexus client id is not a 32-character hex ai_agent.id")
-    if not is_companion_registration_id(companion_id):
+    if not is_stored_companion_id(companion_id):
         raise APIException(400, "companion id is not a Bridging Care registration identifier")
     if agent_id == companion_id:
         raise APIException(400, "companion id must not be the Nexus client id")
@@ -121,10 +159,25 @@ async def lookup_agents_named(db: AsyncSession, name: str) -> list[AiAgent]:
 
 
 async def _freeze_verified_mapping(
-    db: AsyncSession, row: CcBridgingcareCompanionMap | None
+    db: AsyncSession,
+    row: CcBridgingcareCompanionMap | None,
+    *,
+    portal: bool = False,
 ) -> CcBridgingcareCompanionMap | None:
-    """Same freeze rules for agent-id and companion-id lookups."""
+    """Same freeze rules for agent-id and companion-id lookups.
+
+    Assessment and escalation keep Nx/MAC registration ids. Portal information
+    may use the verified stored registeredDeviceId. Assessment mapping rejects
+    synthetic Nx-SYNTH ids.
+    """
     if row is None or row.verified_at is None:
+        return None
+    if not portal and str(row.companion_id or "").startswith("Nx-SYNTH-"):
+        return None
+    if portal:
+        if not is_stored_companion_id(row.companion_id):
+            return None
+    elif not is_companion_registration_id(row.companion_id):
         return None
     agent = await db.get(AiAgent, row.agent_id)
     if agent is None:
@@ -163,6 +216,22 @@ async def resolve_verified_mapping(
         )
     ).scalar_one_or_none()
     return await _freeze_verified_mapping(db, row)
+
+
+async def resolve_verified_portal_mapping(
+    db: AsyncSession, agent_id: str, *, refresh: bool = False
+) -> CcBridgingcareCompanionMap | None:
+    """Portal mapping may use the stored registeredDeviceId."""
+    raw = (agent_id or "").strip()
+    if not is_nexus_agent_id(raw):
+        return None
+    stmt = select(CcBridgingcareCompanionMap).where(
+        CcBridgingcareCompanionMap.agent_id == raw
+    )
+    if refresh:
+        stmt = stmt.execution_options(populate_existing=True)
+    row = (await db.execute(stmt)).scalar_one_or_none()
+    return await _freeze_verified_mapping(db, row, portal=True)
 
 
 async def resolve_verified_client_by_account(

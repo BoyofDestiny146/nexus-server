@@ -9,6 +9,7 @@ import { AppShell, PageHeader } from "@/components/AppShell";
 import { RequireAuth } from "@/components/RequireAuth";
 import { EmptyState } from "@/components/EmptyState";
 import { AgentTriggersPanel } from "@/components/AgentTriggersPanel";
+import { AgentPortalPanel } from "@/components/AgentPortalPanel";
 import {
   AUTHENTICATION_STATUS,
   INTEGRATION_PRODUCT,
@@ -453,6 +454,10 @@ function ControlView() {
                   Open knowledge management
                 </Link>
               </div>
+            </Section>
+
+            <Section kicker="Portal information">
+              <AgentPortalPanel agentId={model.id} />
             </Section>
 
             <Section kicker="Triggers">

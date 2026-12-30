@@ -1,0 +1,186 @@
+{
+  "name": "Basic Portal Information",
+  "libraryType": "care_wellness",
+  "enabled": false,
+  "description": "Inactive development template. Do not bind or activate for live Agents.",
+  "triggers": [
+    {
+      "name": "Heart rate",
+      "phrases": ["What is my heart rate?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "j_style",
+          "metric": "heartRate"
+        }
+      ]
+    },
+    {
+      "name": "Blood pressure",
+      "phrases": ["What was my last blood pressure?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "j_style",
+          "metric": "bloodPressure"
+        }
+      ]
+    },
+    {
+      "name": "Blood oxygen",
+      "phrases": ["What is my blood oxygen?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "j_style",
+          "metric": "spo2"
+        }
+      ]
+    },
+    {
+      "name": "Skin temperature",
+      "phrases": ["What was my skin temperature?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "j_style",
+          "metric": "skinTemperatureC"
+        }
+      ]
+    },
+    {
+      "name": "Heart rate variability",
+      "phrases": ["What is my heart rate variability?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "j_style",
+          "metric": "hrv"
+        }
+      ]
+    },
+    {
+      "name": "Steps",
+      "phrases": ["How many steps have I taken?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "j_style",
+          "metric": "steps"
+        }
+      ]
+    },
+    {
+      "name": "Sleep",
+      "phrases": ["How much sleep was recorded?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "j_style",
+          "metric": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "Assigned caregivers",
+      "phrases": ["Who are my assigned caregivers?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "caregiver_assignment"
+        }
+      ]
+    },
+    {
+      "name": "Briefs sensor humidity",
+      "phrases": ["What is the briefs sensor humidity?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "bio_ev",
+          "metric": "briefHumidity"
+        }
+      ]
+    },
+    {
+      "name": "Room temperature",
+      "phrases": ["What is the room temperature?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "homey",
+          "metric": "measure_temperature"
+        }
+      ]
+    },
+    {
+      "name": "Movement",
+      "phrases": ["Was movement recorded?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "motionDetector",
+          "metric": "alarm_motion"
+        }
+      ]
+    },
+    {
+      "name": "Sensor battery",
+      "phrases": ["What is the sensor battery level?"],
+      "matchingMethod": "keyword",
+      "enabled": true,
+      "actions": [
+        {
+          "type": "portal_information_request",
+          "order": 20,
+          "informationType": "latest_sensor_measurement",
+          "sensorType": "homey",
+          "metric": "measure_battery"
+        }
+      ]
+    }
+  ]
+}

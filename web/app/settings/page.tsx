@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ExternalLink, BookOpen, Activity } from "lucide-react";
 import { AppShell, PageHeader } from "@/components/AppShell";
+import { BridgingCareIntegrationSettings } from "@/components/BridgingCareIntegrationSettings";
 import { RequireAuth } from "@/components/RequireAuth";
 
 function SettingsView() {
@@ -32,6 +33,8 @@ function SettingsView() {
           </p>
           <div className="mt-5 text-[13px] text-teal-deep tracking-tight">/api/docs →</div>
         </a>
+
+        <BridgingCareIntegrationSettings />
 
         <div className="card p-7 md:col-span-2">
           <div className="flex items-center gap-3 mb-5">

@@ -5,6 +5,12 @@ import json
 from typing import Any
 
 from .command_trigger import INTEGRATION_REVEL, parse_arguments
+from .portal_information_metrics import (
+    PERIODS,
+    SUPPORTED_INFORMATION_TYPES,
+    normalize_portal_selectors,
+    normalize_request_mode,
+)
 from .trigger_command_payload import default_trigger_arguments
 
 LIBRARY_DEVICE = "device_interaction"
@@ -16,12 +22,14 @@ ACTION_DEVICE = "device_command"
 ACTION_ASSESSMENT = "care_wellness_assessment"
 ACTION_NOTIFY = "caregiver_notification"
 ACTION_PORTAL = "portal_information"
+ACTION_PORTAL_REQUEST = "portal_information_request"
 ACTION_TYPES = (
     ACTION_SPOKEN,
     ACTION_DEVICE,
     ACTION_ASSESSMENT,
     ACTION_NOTIFY,
     ACTION_PORTAL,
+    ACTION_PORTAL_REQUEST,
 )
 FUTURE_ACTION_TYPES = ("external_integration",)
 
@@ -29,7 +37,8 @@ SEVERITY_RANK = {"low": 1, "moderate": 2, "elevated": 3, "urgent": 4}
 CONDITIONS = ("always", "after_assessment", "min_severity")
 
 DEVICE_ACTIONS = {ACTION_SPOKEN, ACTION_DEVICE}
-CARE_ACTIONS = {ACTION_SPOKEN, ACTION_ASSESSMENT, ACTION_NOTIFY, ACTION_PORTAL}
+CARE_ACTIONS = {ACTION_SPOKEN, ACTION_ASSESSMENT, ACTION_NOTIFY, ACTION_PORTAL, ACTION_PORTAL_REQUEST}
+PROVISIONAL_INFORMATION_TYPES = SUPPORTED_INFORMATION_TYPES
 
 
 def parse_library_type(raw: Any) -> str:
@@ -179,10 +188,45 @@ def normalize_actions(
                     clean_ids.append(value)
             action["knowledgeBaseIds"] = clean_ids
             action["question"] = _text(raw.get("question"), 240)
+        elif action_type == ACTION_PORTAL_REQUEST:
+            selectors = normalize_portal_selectors(
+                information_type=raw.get("informationType") or raw.get("information_type"),
+                metric=raw.get("metric"),
+                sensor_type=raw.get("sensorType") or raw.get("sensor_type"),
+                registered_device_id=raw.get("registeredDeviceId") or raw.get("registered_device_id"),
+                device_id=raw.get("deviceId") or raw.get("device_id"),
+            )
+            action["informationType"] = selectors["informationType"]
+            request_mode = normalize_request_mode(raw.get("requestMode") or raw.get("request_mode"))
+            if request_mode == "conversational":
+                action["requestMode"] = "conversational"
+            if selectors.get("metric"):
+                action["metric"] = selectors["metric"]
+            if selectors.get("sensorType"):
+                action["sensorType"] = selectors["sensorType"]
+            if selectors.get("registeredDeviceId"):
+                action["registeredDeviceId"] = selectors["registeredDeviceId"]
+            if request_mode == "conversational":
+                if "includeLatest" in raw or "include_latest" in raw:
+                    action["includeLatest"] = bool(raw.get("includeLatest", raw.get("include_latest")))
+                period = str(raw.get("period") or "").strip()
+                if period:
+                    if period not in PERIODS:
+                        raise ValueError("period is not a supported conversational window")
+                    action["period"] = period
+                period_from = str(raw.get("periodFrom") or raw.get("period_from") or "").strip()
+                period_to = str(raw.get("periodTo") or raw.get("period_to") or "").strip()
+                if period_from or period_to:
+                    if not period_from or not period_to:
+                        raise ValueError("periodFrom and periodTo must be configured together")
+                    action["periodFrom"] = period_from
+                    action["periodTo"] = period_to
         cleaned.append(action)
     cleaned.sort(key=lambda item: int(item["order"]))
-    if library_type == LIBRARY_CARE and not any(item["type"] == ACTION_ASSESSMENT for item in cleaned):
-        raise ValueError("a Care & Wellness trigger needs an assessment action")
+    if library_type == LIBRARY_CARE and not any(
+        item["type"] in {ACTION_ASSESSMENT, ACTION_PORTAL_REQUEST} for item in cleaned
+    ):
+        raise ValueError("a Care & Wellness trigger needs an assessment action or a Portal information request")
     if library_type == LIBRARY_DEVICE and not any(item["type"] == ACTION_DEVICE for item in cleaned):
         raise ValueError("a Device Interaction trigger needs a device command")
     assessment_orders = [int(item["order"]) for item in cleaned if item["type"] == ACTION_ASSESSMENT]

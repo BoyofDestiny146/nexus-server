@@ -33,27 +33,135 @@ def _expected_internal_token() -> str | None:
         return None
 
 
+def _matching_handlers(
+    ws_server: Any,
+    *,
+    mac: str | None,
+    device_id: str | None,
+    session_id: str | None,
+    agent_id: str | None,
+) -> list[Any]:
+    if ws_server is None:
+        return []
+    conns: Iterable[Any] = getattr(ws_server, "active_connections", None) or ()
+    matched: list[Any] = []
+    for handler in list(conns):
+        if not handler_matches(handler, mac, device_id):
+            continue
+        if session_id and str(getattr(handler, "session_id", "") or "") != str(session_id):
+            continue
+        if agent_id:
+            handler_agent = str(getattr(handler, "cc_agent_id", "") or "")
+            if handler_agent and handler_agent != str(agent_id):
+                continue
+        matched.append(handler)
+    return matched
+
+
+def _queue_server_speech(handler: Any, text: str) -> int | None:
+    speak = getattr(handler, "_cc_speak_now", None)
+    if not callable(speak):
+        return None
+    begin = getattr(handler, "_cc_begin_server_speech", None)
+    generation = begin() if callable(begin) else None
+    if generation is None:
+        return None
+    queued = speak(text, log_turn=False, generation=generation)
+    if queued is False:
+        queued_generation = getattr(handler, "cc_last_queued_speech_generation", None)
+        fully_queued = (
+            queued_generation is not None and int(queued_generation) == int(generation)
+        )
+        from core.handle.portal_speech_turn import speech_transmission_started
+
+        if not fully_queued and not speech_transmission_started(handler, generation):
+            return None
+    handler._cc_last_speak_generation = int(generation)
+    return int(generation)
+
+
 def speak_on_matching_handlers(
     ws_server: Any,
     *,
     mac: str | None,
     device_id: str | None,
     text: str,
+    session_id: str | None = None,
+    agent_id: str | None = None,
 ) -> int:
-    """Call ``_cc_speak_now`` on matching live connections. Never raises."""
+    """Call ``_cc_speak_now`` on matching live connections. Never raises.
+
+    When ``session_id`` or ``agent_id`` is supplied, speech stays on that
+    originating conversation. Unrelated Agents are never spoken to.
+    Queued speech is not counted. ``spoken`` requires owned transmission.
+    """
     if ws_server is None or not text:
         return 0
-    conns: Iterable[Any] = getattr(ws_server, "active_connections", None) or ()
     spoken = 0
-    for handler in list(conns):
-        if not handler_matches(handler, mac, device_id):
-            continue
-        speak = getattr(handler, "_cc_speak_now", None)
-        if not callable(speak):
-            continue
+    for handler in _matching_handlers(
+        ws_server,
+        mac=mac,
+        device_id=device_id,
+        session_id=session_id,
+        agent_id=agent_id,
+    ):
         try:
-            speak(text, log_turn=False)
-            spoken += 1
+            generation = _queue_server_speech(handler, text)
+            if generation is None:
+                continue
+            from core.handle.portal_speech_turn import (
+                SPEECH_TRANSMITTED,
+                wait_for_owned_transmission_sync,
+            )
+
+            outcome = wait_for_owned_transmission_sync(handler, generation)
+            if outcome == SPEECH_TRANSMITTED:
+                spoken += 1
+            handler._cc_last_speak_outcome = outcome
+            handler._cc_last_speak_generation = int(generation)
+        except Exception as exc:
+            log.warning(
+                "internal speak failed device=%s err=%s",
+                getattr(handler, "device_id", None),
+                type(exc).__name__,
+            )
+    return spoken
+
+
+async def speak_on_matching_handlers_async(
+    ws_server: Any,
+    *,
+    mac: str | None,
+    device_id: str | None,
+    text: str,
+    session_id: str | None = None,
+    agent_id: str | None = None,
+) -> int:
+    """Queue server speech, then await owned transmission without blocking the loop."""
+    if ws_server is None or not text:
+        return 0
+    spoken = 0
+    for handler in _matching_handlers(
+        ws_server,
+        mac=mac,
+        device_id=device_id,
+        session_id=session_id,
+        agent_id=agent_id,
+    ):
+        try:
+            generation = _queue_server_speech(handler, text)
+            if generation is None:
+                continue
+            from core.handle.portal_speech_turn import (
+                SPEECH_TRANSMITTED,
+                wait_for_owned_transmission,
+            )
+
+            outcome = await wait_for_owned_transmission(handler, generation)
+            if outcome == SPEECH_TRANSMITTED:
+                spoken += 1
+            handler._cc_last_speak_outcome = outcome
+            handler._cc_last_speak_generation = int(generation)
         except Exception as exc:
             log.warning(
                 "internal speak failed device=%s err=%s",
@@ -99,13 +207,66 @@ async def handle_device_speak(request: web.Request) -> web.Response:
         )
 
     ws_server = request.app.get("websocket_server")
-    spoken = speak_on_matching_handlers(
+    matched = _matching_handlers(
+        ws_server, mac=mac, device_id=device_id, session_id=None, agent_id=None
+    )
+    for handler in matched:
+        handler._cc_last_speak_outcome = None
+        handler._cc_last_speak_generation = None
+    spoken = await speak_on_matching_handlers_async(
         ws_server, mac=mac, device_id=device_id, text=text
     )
+    transmitting = False
+    accepted = spoken > 0
+    retry = spoken == 0
+    uncertain = False
+    succeeded = spoken > 0
+    retryable_failure = False
+    from core.handle.portal_speech_turn import speech_transmission_started
+
+    for handler in matched:
+        outcome = getattr(handler, "_cc_last_speak_outcome", None)
+        generation = getattr(handler, "_cc_last_speak_generation", None)
+        started = speech_transmission_started(handler, generation)
+        if outcome == "transmitted" or started or outcome == "transmitting":
+            succeeded = True
+            accepted = True
+            retry = False
+            if outcome == "transmitting" or (started and outcome != "transmitted"):
+                transmitting = True
+            continue
+        if outcome == "uncertain":
+            uncertain = True
+            continue
+        if outcome == "superseded":
+            continue
+        if outcome in {"queued", "dequeued", "cancelled", "failed"}:
+            retryable_failure = True
+    if succeeded:
+        accepted = True
+        retry = False
+    elif uncertain:
+        # Playback is uncertain. Do not retry while the original utterance may
+        # still transmit. This is not physical playback acknowledgement.
+        accepted = True
+        retry = False
+    elif retryable_failure:
+        accepted = False
+        retry = True
+    elif any(
+        getattr(handler, "_cc_last_speak_outcome", None) == "superseded"
+        for handler in matched
+    ):
+        accepted = False
+        retry = False
     return web.json_response(
         {
             "ok": True,
             "spoken": int(spoken),
             "matched": int(spoken),
+            "accepted": accepted,
+            "transmitting": transmitting,
+            "uncertain": uncertain,
+            "retry": retry,
         }
     )

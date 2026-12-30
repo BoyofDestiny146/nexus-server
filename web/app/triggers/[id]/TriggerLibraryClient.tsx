@@ -24,6 +24,12 @@ interface TriggerAction {
   minSeverity?: string;
   knowledgeBaseIds?: number[];
   question?: string;
+  informationType?: string;
+  requestMode?: string;
+  metric?: string;
+  sensorType?: string;
+  registeredDeviceId?: string;
+  deviceId?: string;
   messageText?: string;
   mediaId?: string;
 }
@@ -59,6 +65,105 @@ interface LibraryDetail {
 interface Meta {
   commands: string[];
   matchingMethods: string[];
+  portalSensorTypes?: string[];
+  portalSensorTypeLabels?: Record<string, string>;
+  portalMetrics?: Record<string, string[]>;
+}
+
+const HOMEY_SENSOR_TYPES = new Set([
+  "homey",
+  "smokeAlarm",
+  "doorWindow",
+  "motionDetector",
+  "heatDetector",
+  "airQualitySensor",
+  "tempHumidity",
+  "vibrationSensor",
+  "waterLeakSensor",
+  "smartButton",
+]);
+
+const SENSOR_LABELS: Record<string, string> = {
+  j_style: "J-Style",
+  bio_ev: "Bio-EV",
+  brief: "Brief",
+  homey: "Homey",
+  smokeAlarm: "Smoke alarm",
+  doorWindow: "Door / window",
+  motionDetector: "Motion detector",
+  heatDetector: "Heat detector",
+  airQualitySensor: "Air quality sensor",
+  tempHumidity: "Temperature / humidity",
+  vibrationSensor: "Vibration sensor",
+  waterLeakSensor: "Water leak sensor",
+  smartButton: "Smart button",
+  unknown: "Unknown",
+};
+
+const METRIC_LABELS: Record<string, string> = {
+  heartRate: "Heart rate",
+  bloodPressure: "Blood pressure",
+  spo2: "Blood oxygen",
+  skinTemperatureC: "Skin temperature",
+  hrv: "HRV",
+  steps: "Steps",
+  battery: "Battery",
+  calories: "Calories",
+  distance: "Distance",
+  charging: "Charging",
+  activity: "Activity",
+  sleep: "Sleep",
+  briefTemperature: "Brief temperature",
+  briefHumidity: "Brief humidity",
+  sensorTemperature: "Sensor temperature",
+  remainingBattery: "Remaining battery",
+  positionForwardBackward: "Forward / backward position",
+  positionLeftRight: "Left / right position",
+  positionRotation: "Rotation",
+  activityStatus: "Activity status",
+  nh3DensityPpm: "Ammonia density",
+  fallDetected: "Recorded fall flag",
+  minG: "Minimum g",
+  impactG: "Impact g",
+  lowGDurationMs: "Low-g duration",
+  impactAfterLowGMs: "Impact after low-g",
+  pitchDelta: "Pitch delta",
+  rollDelta: "Roll delta",
+  settleDelayMs: "Settle delay",
+  settledMeanG: "Settled mean g",
+  settledStdG: "Settled standard g",
+  settledPitch: "Settled pitch",
+  settledRoll: "Settled roll",
+  measure_temperature: "Temperature",
+  measure_humidity: "Humidity",
+  measure_battery: "Battery",
+  alarm_motion: "Motion alarm state",
+  alarm_contact: "Contact alarm state",
+  alarm_smoke: "Smoke alarm state",
+  alarm_heat: "Heat alarm state",
+  alarm_water: "Water alarm state",
+  alarm_tamper: "Tamper alarm state",
+  alarm_generic: "Alarm state",
+  measure_luminance: "Luminance",
+  measure_pressure: "Pressure",
+  measure_co2: "Carbon dioxide",
+  measure_pm25: "PM2.5",
+  measure_tvoc: "TVOC",
+  measure_noise: "Noise",
+  measure_gust_strength: "Gust strength",
+  measure_wind_strength: "Wind strength",
+  measure_ultraviolet: "Ultraviolet",
+  measure_gust_angle: "Gust angle",
+  measure_wind_angle: "Wind angle",
+  measure_rain: "Rain",
+};
+
+function metricsForSensor(meta: Meta | null, sensorType: string): string[] {
+  const table = meta?.portalMetrics || {};
+  if (table[sensorType]?.length) return table[sensorType];
+  if (sensorType === "brief" && table.bio_ev?.length) return table.bio_ev;
+  if (HOMEY_SENSOR_TYPES.has(sensorType) && table.homey?.length) return table.homey;
+  return [];
 }
 
 const MESSAGE_COMMANDS = new Set(["revel_show_message", "nexus_show_message"]);
@@ -83,6 +188,12 @@ const EMPTY = {
   portalLookup: false,
   knowledgeBaseIds: "",
   portalQuestion: "",
+  portalRequest: false,
+  requestMode: "structured",
+  informationType: "latest_sensor_measurement",
+  sensorType: "j_style",
+  metric: "heartRate",
+  registeredDeviceId: "",
   showAdvanced: false,
   priority: 0,
   cooldownSeconds: 0,
@@ -158,6 +269,7 @@ function LibraryView() {
   function openEdit(item: TriggerItem) {
     const notify = (item.actions || []).find((action) => action.type === "caregiver_notification");
     const portal = (item.actions || []).find((action) => action.type === "portal_information");
+    const portalRequest = (item.actions || []).find((action) => action.type === "portal_information_request");
     const assessment = (item.actions || []).find((action) => action.type === "care_wellness_assessment");
     setEditing(item);
     setForm({
@@ -179,6 +291,12 @@ function LibraryView() {
       portalLookup: Boolean(portal),
       knowledgeBaseIds: (portal?.knowledgeBaseIds || []).join(", "),
       portalQuestion: portal?.question || "",
+      portalRequest: Boolean(portalRequest),
+      requestMode: portalRequest?.requestMode === "conversational" ? "conversational" : "structured",
+      informationType: portalRequest?.informationType || "latest_sensor_measurement",
+      sensorType: portalRequest ? (portalRequest.sensorType || "") : "j_style",
+      metric: portalRequest ? (portalRequest.metric || "") : "heartRate",
+      registeredDeviceId: portalRequest?.registeredDeviceId || portalRequest?.deviceId || "",
       showAdvanced: false,
       priority: item.priority,
       cooldownSeconds: item.cooldownSeconds,
@@ -203,6 +321,23 @@ function LibraryView() {
         knowledgeBaseIds: form.knowledgeBaseIds.split(",").map((part) => Number(part.trim())).filter((value) => value > 0),
         question: form.portalQuestion.trim(),
       });
+    }
+    if (form.portalRequest) {
+      const portalAction: TriggerAction = {
+        type: "portal_information_request",
+        order: 35,
+        condition: "always",
+        informationType: form.informationType,
+      };
+      if (form.requestMode === "conversational") {
+        portalAction.requestMode = "conversational";
+      }
+      if (form.informationType === "latest_sensor_measurement") {
+        if (form.sensorType) portalAction.sensorType = form.sensorType;
+        if (form.metric) portalAction.metric = form.metric;
+        if (form.registeredDeviceId.trim()) portalAction.registeredDeviceId = form.registeredDeviceId.trim();
+      }
+      actions.push(portalAction);
     }
     if (form.notifyCaregiver) {
       actions.push({
@@ -321,11 +456,20 @@ function LibraryView() {
                     <li key={item.id} className="px-5 py-3 flex items-center justify-between gap-3">
                       <button type="button" className="text-left" onClick={() => openEdit(item)}>
                         <div className="text-slate-deep">{item.name}</div>
-                        <div className="text-[12px] text-slate-muted">{item.phrases.join(" · ")} · {careLibrary ? "Care & Wellness" : (item.zoneName || item.commandName)}</div>
+                        <div className="text-[12px] text-slate-muted">{item.phrases.join(" · ")} · {careLibrary ? "Care & Wellness" : (item.zoneName || item.commandName)} · {item.enabled ? "Enabled" : "Disabled"}</div>
                       </button>
-                      <button type="button" className="btn-ghost" onClick={() => void apiDelete(`/trigger-libraries/${id}/triggers/${item.id}`).then(reload)} aria-label={`Delete ${item.name}`}>
-                        <Trash2 size={14} />
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          className="btn-ghost text-[12px]"
+                          onClick={() => void apiPut(`/trigger-libraries/${id}/triggers/${item.id}`, { enabled: !item.enabled }).then(reload)}
+                        >
+                          {item.enabled ? "Disable" : "Enable"}
+                        </button>
+                        <button type="button" className="btn-ghost" onClick={() => void apiDelete(`/trigger-libraries/${id}/triggers/${item.id}`).then(reload)} aria-label={`Delete ${item.name}`}>
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -361,6 +505,44 @@ function LibraryView() {
                 <>
                   <input className="input" placeholder="Knowledge base ids already assigned to the client" value={form.knowledgeBaseIds} onChange={(e) => setForm({ ...form, knowledgeBaseIds: e.target.value })} aria-label="Knowledge base ids" />
                   <input className="input" placeholder="Optional retrieval question" value={form.portalQuestion} onChange={(e) => setForm({ ...form, portalQuestion: e.target.value })} />
+                </>
+              )}
+              <label className="flex items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={form.portalRequest} onChange={(e) => setForm({ ...form, portalRequest: e.target.checked, runAssessment: e.target.checked ? form.runAssessment : form.runAssessment })} />
+                Request Portal information
+              </label>
+              {form.portalRequest && (
+                <>
+                  <select className="input" value={form.requestMode} onChange={(e) => setForm({ ...form, requestMode: e.target.value })} aria-label="Portal request mode">
+                    <option value="structured">Structured</option>
+                    <option value="conversational">Conversational</option>
+                  </select>
+                  <select className="input" value={form.informationType} onChange={(e) => setForm({ ...form, informationType: e.target.value })} aria-label="Portal information type">
+                    <option value="latest_sensor_measurement">Latest recorded sensor measurement</option>
+                    <option value="caregiver_assignment">Caregiver assignment</option>
+                  </select>
+                  {form.informationType === "latest_sensor_measurement" && (
+                    <>
+                      <select className="input" value={form.sensorType} onChange={(e) => {
+                        const sensorType = e.target.value;
+                        const metrics = metricsForSensor(meta, sensorType);
+                        setForm({ ...form, sensorType, metric: sensorType ? (metrics[0] || "") : "" });
+                      }} aria-label="Portal sensor type">
+                        <option value="">Not configured</option>
+                        {(meta?.portalSensorTypes || Object.keys(SENSOR_LABELS)).map((sensorType) => (
+                          <option key={sensorType} value={sensorType}>{meta?.portalSensorTypeLabels?.[sensorType] || SENSOR_LABELS[sensorType] || sensorType}</option>
+                        ))}
+                      </select>
+                      <select className="input" value={form.metric} onChange={(e) => setForm({ ...form, metric: e.target.value })} aria-label="Portal metric">
+                        <option value="">Not configured</option>
+                        {(form.sensorType ? metricsForSensor(meta, form.sensorType) : []).map((metric) => (
+                          <option key={metric} value={metric}>{METRIC_LABELS[metric] || metric}</option>
+                        ))}
+                      </select>
+                      <input className="input" placeholder="Optional authorized registered device id" value={form.registeredDeviceId} onChange={(e) => setForm({ ...form, registeredDeviceId: e.target.value })} aria-label="Authorized registered device id" />
+                    </>
+                  )}
+                  <p className="text-[12px] text-slate-muted">Appointments, daily schedules, and reminders stay on Google Calendar and Calendar Display. Sensor type and metric values are the BridgingCare contract names. Structured mode keeps the existing latest-measurement and caregiver request. Conversational mode sends the current recognized question. Existing triggers stay Structured unless this field is changed. Do not store another resident&apos;s device id in a reusable master library. This is a request and response, not an escalation or caregiver notification.</p>
                 </>
               )}
               <label className="flex items-center gap-2 text-[13px]">
@@ -406,6 +588,10 @@ function LibraryView() {
           {careLibrary && (
             <input className="input" placeholder="Optional spoken response" value={form.spokenResponse} onChange={(e) => setForm({ ...form, spokenResponse: e.target.value })} />
           )}
+          <label className="flex items-center gap-2 text-[13px]">
+            <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
+            Enabled
+          </label>
           <div className="flex justify-end gap-2">
             <button type="button" className="btn-secondary" onClick={() => setEditorOpen(false)}>Cancel</button>
             <button type="button" className="btn-primary" onClick={() => void save()}>Save</button>

@@ -15,6 +15,12 @@ interface AgentTriggers {
     enabled: boolean;
     pendingReview: boolean;
     source: string;
+    triggers?: Array<{
+      id: number;
+      name: string;
+      enabled: boolean;
+      phrases?: string[];
+    }>;
   }>;
   owned: Array<{
     id: number;
@@ -128,6 +134,24 @@ export function AgentTriggersPanel({ agentId }: { agentId: string }) {
     }
   }
 
+  async function toggleAssignment(libraryId: number, enabled: boolean) {
+    try {
+      await apiPut(`/trigger-libraries/${libraryId}/assignments/${agentId}`, { enabled: !enabled });
+      await reload();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not update library assignment.");
+    }
+  }
+
+  async function toggleAssignedTrigger(libraryId: number, itemId: number, enabled: boolean) {
+    try {
+      await apiPut(`/agent/${agentId}/triggers/libraries/${libraryId}/items/${itemId}`, { enabled: !enabled });
+      await reload();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not update assigned trigger.");
+    }
+  }
+
   async function test() {
     try {
       const payload = await apiPost<{ matched: boolean; command?: string; reason?: string; apiAccepted?: boolean; playerExecuted?: boolean | null }>(
@@ -164,11 +188,29 @@ export function AgentTriggersPanel({ agentId }: { agentId: string }) {
       {data?.assigned.map((row) => (
         <div key={row.libraryId} className="rounded-card border border-slate-line/70 px-2.5 py-2">
           <div className="text-[13px] text-slate-deep">{row.name}</div>
-          <div className="text-[11px] uppercase tracking-[0.12em] text-slate-muted">Assigned{row.pendingReview ? " · review required" : ""}</div>
+          <div className="text-[11px] uppercase tracking-[0.12em] text-slate-muted">
+            Assigned{row.enabled ? "" : " · disabled"}{row.pendingReview ? " · review required" : ""}
+          </div>
           <div className="mt-1 flex gap-2">
             {row.pendingReview && <button type="button" className="btn-ghost text-[12px]" onClick={() => void review(row.libraryId)}>Review</button>}
+            <button type="button" className="btn-ghost text-[12px]" onClick={() => void toggleAssignment(row.libraryId, row.enabled)}>{row.enabled ? "Disable library" : "Enable library"}</button>
             <button type="button" className="btn-ghost text-[12px]" onClick={() => void remove(row.libraryId)}>Unbind</button>
           </div>
+          {(row.triggers || []).map((item) => (
+            <div key={item.id} className="mt-2 flex items-center justify-between gap-2 border-t border-slate-line/50 pt-2">
+              <div>
+                <div className="text-[12px] text-slate-deep">{item.name}</div>
+                <div className="text-[11px] text-slate-muted">{item.enabled ? "Enabled" : "Disabled"}</div>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost text-[12px]"
+                onClick={() => void toggleAssignedTrigger(row.libraryId, item.id, item.enabled)}
+              >
+                {item.enabled ? "Disable" : "Enable"}
+              </button>
+            </div>
+          ))}
         </div>
       ))}
       {data?.owned.map((row) => (

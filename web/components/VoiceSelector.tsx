@@ -18,6 +18,7 @@ import { apiGet, apiPut, apiPost, apiBinary, apiDelete, ApiError } from "@/lib/a
 import { classNames } from "@/lib/format";
 import { Modal } from "@/components/Modal";
 import { AgentTriggersPanel } from "@/components/AgentTriggersPanel";
+import { AgentPortalPanel } from "@/components/AgentPortalPanel";
 import type { AgentDetail, AgentPersonality, DevicePersonalityAssignment, DeviceVoice, VoiceCatalog } from "@/lib/types";
 import { PERSONALITY_SECTION_ORDER } from "@/lib/types";
 import { groupedVoiceOptions, voiceLabel } from "@/lib/voiceCatalog";
@@ -389,9 +390,17 @@ export function VoiceSelector({ mac, deviceId, agentId, onDeleted, open, onClose
         footer={footer}
       >
         {loadError && (
-          <div className="flex items-center gap-1.5 text-[12px] text-risk-urgent py-1">
-            <AlertTriangle size={13} strokeWidth={1.75} />
-            {loadError}
+          <div className="space-y-4">
+            <div className="flex items-center gap-1.5 text-[12px] text-risk-urgent py-1">
+              <AlertTriangle size={13} strokeWidth={1.75} />
+              {loadError}
+            </div>
+            {agentId && (
+              <>
+                <AgentPortalPanel agentId={agentId} />
+                <AgentTriggersPanel agentId={agentId} />
+              </>
+            )}
           </div>
         )}
 
@@ -456,6 +465,18 @@ export function VoiceSelector({ mac, deviceId, agentId, onDeleted, open, onClose
               ) : (
                 <div className="text-[11px] text-slate-muted">
                   This Watcher only. Other devices on the same client keep their own assignment. Applies on the next conversation.
+                </div>
+              )}
+            </div>
+            <div className="flex flex-col gap-1 min-w-0">
+              <div className="text-[10px] uppercase tracking-[0.12em] text-slate-muted font-medium">
+                Portal information
+              </div>
+              {agentId ? (
+                <AgentPortalPanel agentId={agentId} />
+              ) : (
+                <div className="text-[11px] text-slate-muted">
+                  Bind this Watcher to a client before configuring Portal information.
                 </div>
               )}
             </div>

@@ -48,6 +48,8 @@ os.environ["BRIDGINGCARE_EXECUTE_ENABLED"] = "false"
 os.environ["CC_BRIDGINGCARE_EXECUTE_ENABLED"] = "false"
 os.environ["BRIDGINGCARE_EVENT_EXECUTE_ENABLED"] = "false"
 os.environ["CC_BRIDGINGCARE_EVENT_EXECUTE_ENABLED"] = "false"
+os.environ["BRIDGINGCARE_PORTAL_INFORMATION_EXECUTE_ENABLED"] = "false"
+os.environ["CC_BRIDGINGCARE_PORTAL_INFORMATION_EXECUTE_ENABLED"] = "false"
 # Phase 1 Revel discovery: point at a missing file so unit tests never
 # accidentally call live Revel. Live tests read REVEL_API_KEY_FILE if set.
 os.environ.setdefault("REVEL_API_KEY_FILE", str(Path(_TMP_CFG) / "revel-api-key-absent"))

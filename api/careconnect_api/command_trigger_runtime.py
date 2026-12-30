@@ -19,6 +19,7 @@ from .command_trigger_actions import (
     ACTION_DEVICE,
     ACTION_NOTIFY,
     ACTION_PORTAL,
+    ACTION_PORTAL_REQUEST,
     ACTION_SPOKEN,
     SEVERITY_RANK,
     load_actions,
@@ -77,6 +78,15 @@ async def _run_assessment(db: AsyncSession, agent_id: str, message_id: int | Non
     )
     if row is None:
         return {"status": "failed", "reason": "assessment_unavailable"}
+    from .assessment_status import assessment_completed, public_status
+
+    if not assessment_completed(row):
+        return {
+            "status": public_status(row),
+            "assessmentId": row.id,
+            "riskLevel": None,
+            "reason": "assessment_failed",
+        }
     return {
         "status": "completed",
         "assessmentId": row.id,
@@ -146,7 +156,22 @@ async def _notify(
     action: dict[str, Any],
     assessment: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    severity = str((assessment or {}).get("riskLevel") or action.get("severity") or "elevated")
+    if assessment is not None and str(assessment.get("status") or "") != "completed":
+        return {
+            "status": "skipped",
+            "reason": "assessment_failed",
+            "deliveryConfirmed": False,
+            "severity": None,
+        }
+    risk = (assessment or {}).get("riskLevel")
+    if assessment is not None and not risk:
+        return {
+            "status": "skipped",
+            "reason": "assessment_failed",
+            "deliveryConfirmed": False,
+            "severity": None,
+        }
+    severity = str(risk or action.get("severity") or "elevated")
     message = str(action.get("message") or "")[:240]
     # Delivery stays simulated or unavailable. This function never POSTs.
     if not notification_endpoint_available():
@@ -224,6 +249,10 @@ async def run_trigger_actions(
     execute_device,
     mac: str | None,
     message_id: int | None = None,
+    session_id: str | None = None,
+    agent_type: str | None = None,
+    session_connected: bool = True,
+    speaking_mac: str | None = None,
 ) -> dict[str, Any]:
     actions = load_actions(trigger.get("actionsJson"), trigger)
     if trigger.get("actions"):
@@ -263,11 +292,14 @@ async def run_trigger_actions(
     spoken = None
     device_result = None
     portal_report = None
+    portal_request_only = any(str(item.get("type")) == ACTION_PORTAL_REQUEST for item in actions) and not any(
+        str(item.get("type")) in {ACTION_ASSESSMENT, ACTION_PORTAL} for item in actions
+    )
     care_match = str(trigger.get("libraryType") or trigger.get("commandName") or "") in {
         "care_wellness",
         "care_wellness_assessment",
     } or any(str(item.get("type")) in {ACTION_ASSESSMENT, ACTION_PORTAL} for item in actions)
-    if care_match:
+    if care_match and not portal_request_only:
         from .bridgingcare_events import request_trigger_report
 
         portal_report = await request_trigger_report(
@@ -336,6 +368,30 @@ async def run_trigger_actions(
             result = await _notify(db, event_id=event.id, agent=agent, action=action, assessment=assessment)
         elif action_type == ACTION_PORTAL:
             result = await _portal_information(db, agent_id=agent_id, action=action, utterance=utterance)
+        elif action_type == ACTION_PORTAL_REQUEST:
+            from .portal_information_request import execute_portal_information_request
+
+            result = await execute_portal_information_request(
+                db,
+                agent_id=agent_id,
+                information_type=str(action.get("informationType") or ""),
+                session_id=session_id,
+                agent_type=agent_type,
+                session_connected=session_connected,
+                dry_run=dry_run,
+                metric=action.get("metric"),
+                sensor_type=action.get("sensorType"),
+                registered_device_id=action.get("registeredDeviceId") or action.get("deviceId"),
+                device_mac=speaking_mac,
+                request_mode=action.get("requestMode"),
+                question=utterance,
+                include_latest=action.get("includeLatest") if "includeLatest" in action else None,
+                period=action.get("period"),
+                period_from=action.get("periodFrom"),
+                period_to=action.get("periodTo"),
+            )
+            if result.get("message") and not (portal_report and portal_report.get("message")):
+                spoken = result["message"]
         else:
             result = {"status": "skipped", "reason": "unsupported_action"}
         status = str(result.get("status") or "completed")

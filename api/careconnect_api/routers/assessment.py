@@ -44,6 +44,7 @@ from ..assessment_engine.sales_schema import sanitize_sales_payload
 from ..assessment_engine.delivery import apply_assessment_delivery, delivery_view, parse_delivery_put
 from ..assessment_engine.storage import apply_assessment_profile, apply_assessment_schedule, profile_payload, resolved_definition
 from ..assessment_engine.schedule import parse_schedule_put, resolved_schedule, schedule_view
+from ..assessment_status import assessment_completed, assessment_failed, public_status
 from ..auth import CurrentUser, get_current_user, require_root
 from ..db import get_db
 from ..envelope import APIException
@@ -84,12 +85,28 @@ def _serialize(row: AiMedicalAssessment) -> dict[str, Any]:
     except (ValueError, TypeError):
         recommendations = []
 
+    failed = assessment_failed(row)
+    if failed:
+        concerns = [
+            item
+            for item in concerns
+            if not str(item).lower().startswith(("parse_error", "llm_call_failed"))
+            and str(item).lower()
+            not in {
+                "no_source_messages",
+                "invalid_risk_level",
+                "missing_risk_level",
+                "provider_error",
+                "provider_error_body",
+            }
+        ]
     return {
         "id": row.id,
         "agentId": row.agent_id,
         "forDate": row.for_date.isoformat() if row.for_date else None,
-        "riskLevel": row.risk_level,
-        "confidence": float(row.confidence) if row.confidence is not None else None,
+        "status": public_status(row),
+        "riskLevel": None if failed else row.risk_level,
+        "confidence": None if failed else (float(row.confidence) if row.confidence is not None else None),
         "concerns": concerns,
         "recommendations": recommendations,
         "sourceMsgCount": row.source_msg_count,
@@ -115,6 +132,24 @@ def _serialize_generic(row: CcAssessmentResult) -> dict[str, Any]:
         "llmModel": row.llm_model,
         "payload": payload,
     }
+
+
+async def _latest_successful_medical(db: AsyncSession, agent_id: str) -> AiMedicalAssessment | None:
+    rows = (
+        await db.execute(
+            select(AiMedicalAssessment)
+            .where(AiMedicalAssessment.agent_id == agent_id)
+            .order_by(
+                AiMedicalAssessment.generated_at.desc(),
+                AiMedicalAssessment.id.desc(),
+            )
+            .limit(40)
+        )
+    ).scalars().all()
+    for row in rows:
+        if assessment_completed(row):
+            return row
+    return None
 
 
 async def _latest_medical(db: AsyncSession, agent_id: str) -> AiMedicalAssessment | None:
@@ -162,6 +197,7 @@ def _serialize_care_envelope(row: AiMedicalAssessment) -> dict[str, Any]:
         "sourceMsgCount": medical["sourceMsgCount"],
         "llmModel": medical["llmModel"],
         "payload": {
+            "status": medical["status"],
             "riskLevel": medical["riskLevel"],
             "confidence": medical["confidence"],
             "concerns": medical["concerns"],
@@ -182,7 +218,10 @@ async def latest(
     row = await _latest_medical(db, agent_id)
     if row is None:
         return None
-    return _serialize(row)
+    payload = _serialize(row)
+    successful = await _latest_successful_medical(db, agent_id)
+    payload["lastSuccessful"] = _serialize(successful) if successful is not None else None
+    return payload
 
 
 @router.get("/agent/{agent_id}/assessment/history", response_model=None)

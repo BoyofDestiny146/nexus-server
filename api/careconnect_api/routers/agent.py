@@ -205,31 +205,33 @@ async def _last_connected_by_agent(
 async def _latest_risk_by_agent(
     db: AsyncSession, agent_ids: list[str]
 ) -> dict[str, str]:
-    """Latest assessment risk_level per agent. Picked by max(generated_at) so
-    the dashboard's risk dots reflect the most recent triage run."""
+    """Last successful risk level per agent.
+
+    A failed or unavailable attempt does not replace the last successful
+    risk dot. Historical parse-error rows are skipped without rewriting them.
+    """
     if not agent_ids:
         return {}
-    # Subquery: per-agent newest generated_at
-    newest = (
-        select(
-            AiMedicalAssessment.agent_id.label("agent_id"),
-            func.max(AiMedicalAssessment.generated_at).label("g"),
-        )
-        .where(AiMedicalAssessment.agent_id.in_(agent_ids))
-        .group_by(AiMedicalAssessment.agent_id)
-        .subquery()
-    )
+    from ..assessment_status import assessment_completed
+
     rows = (
         await db.execute(
-            select(AiMedicalAssessment.agent_id, AiMedicalAssessment.risk_level)
-            .join(
-                newest,
-                (AiMedicalAssessment.agent_id == newest.c.agent_id)
-                & (AiMedicalAssessment.generated_at == newest.c.g),
+            select(AiMedicalAssessment)
+            .where(AiMedicalAssessment.agent_id.in_(agent_ids))
+            .order_by(
+                AiMedicalAssessment.agent_id.asc(),
+                AiMedicalAssessment.generated_at.desc(),
+                AiMedicalAssessment.id.desc(),
             )
         )
-    ).all()
-    return {row[0]: row[1] for row in rows}
+    ).scalars().all()
+    latest: dict[str, str] = {}
+    for row in rows:
+        if row.agent_id in latest or not assessment_completed(row):
+            continue
+        if row.risk_level:
+            latest[row.agent_id] = row.risk_level
+    return latest
 
 
 # ---------- endpoints ----------

@@ -525,10 +525,19 @@ async def evaluate_utterance(
     dry_run: bool = False,
     execute: bool = True,
     message_id: int | None = None,
+    session_id: str | None = None,
+    agent_type: str | None = None,
+    session_connected: bool = True,
+    preview_only: bool = False,
 ) -> dict[str, Any]:
     started = time.perf_counter()
+    if preview_only:
+        execute = False
+        dry_run = True
     from .command_trigger_library import effective_triggers_for_agent, resolve_execution_mac
+    from .trigger_conflict import resolve_calendar_information_conflict
 
+    speaking_mac = normalize_mac(device_mac) if device_mac else None
     mac = await resolve_execution_mac(db, agent_id, device_mac)
     # Isolation: only this agent's assigned, copied, and own triggers.
     scoped = await effective_triggers_for_agent(db, agent_id)
@@ -550,6 +559,7 @@ async def evaluate_utterance(
         decision = owned_decision
     else:
         decision = assigned_decision
+    decision = resolve_calendar_information_conflict(utterance, scoped, decision)
     base = {
         "matched": bool(decision.get("matched")),
         "ambiguous": bool(decision.get("ambiguous")),
@@ -570,6 +580,11 @@ async def evaluate_utterance(
     }
     trigger = decision.get("trigger")
     if not trigger:
+        if decision.get("handled") and decision.get("spokenResponse"):
+            base["handled"] = True
+            base["ambiguous"] = True
+            base["reason"] = decision.get("reason") or "ambiguous"
+            base["spokenResponse"] = decision.get("spokenResponse")
         return base
 
     base.update(
@@ -585,6 +600,13 @@ async def evaluate_utterance(
             "arguments": trigger.get("arguments") or {},
             "spokenResponse": trigger.get("spokenResponse"),
         }
+    )
+    actions = trigger.get("actions") or []
+    base["conversationalPortal"] = any(
+        isinstance(item, dict)
+        and item.get("type") == "portal_information_request"
+        and str(item.get("requestMode") or "").strip().lower() == "conversational"
+        for item in (actions if isinstance(actions, list) else [])
     )
 
     if trigger.get("matchingMethod") == MATCH_AI_INTENT:
@@ -639,6 +661,10 @@ async def evaluate_utterance(
             execute_device=_execute_device,
             mac=mac,
             message_id=message_id,
+            session_id=session_id,
+            agent_type=agent_type,
+            session_connected=session_connected,
+            speaking_mac=speaking_mac,
         )
     except (RevelRestError, ValueError) as exc:
         ran = {
@@ -660,7 +686,47 @@ async def evaluate_utterance(
         base["executed"] = False
         base["eventId"] = ran.get("eventId")
         base["actions"] = ran.get("actions") or []
-        base["spokenResponse"] = trigger.get("spokenResponse") or "That command was just used."
+        portal_dup = any(
+            str(item.get("type")) == "portal_information_request" for item in (ran.get("actions") or [])
+        )
+        if portal_dup:
+            from .portal_information_request import replay_or_suppress_duplicate
+
+            portal_result = next(
+                (
+                    item.get("result")
+                    for item in (ran.get("actions") or [])
+                    if str(item.get("type")) == "portal_information_request"
+                ),
+                None,
+            )
+            request_id = None
+            if isinstance(portal_result, dict):
+                context = portal_result.get("context") if isinstance(portal_result.get("context"), dict) else {}
+                request_id = context.get("requestId") or portal_result.get("requestId")
+            replay = await replay_or_suppress_duplicate(
+                db,
+                agent_id=agent_id,
+                session_id=session_id,
+                prior_spoken=None,
+                request_id=request_id,
+                device_mac=speaking_mac,
+            )
+            await db.commit()
+            speak = bool(replay.get("speak")) and bool(replay.get("message")) and session_connected
+            spoken = replay.get("message") or ""
+            if not session_connected:
+                spoken = ""
+                speak = False
+            base["spokenResponse"] = spoken
+            base["duplicateSpeech"] = not speak
+            base["speak"] = speak
+            if not speak:
+                base["reason"] = (
+                    "disconnected" if not session_connected else str(replay.get("reason") or "duplicate")
+                )
+        else:
+            base["spokenResponse"] = trigger.get("spokenResponse") or "That command was just used."
         return base
 
     result = ran.get("device") or {
@@ -678,11 +744,35 @@ async def evaluate_utterance(
     base["executed"] = bool(safe.get("apiAccepted")) and not dry_run
     base["handled"] = True
     base["reason"] = str(safe.get("reason") or "ok")
-    base["spokenResponse"] = ran.get("spokenResponse") or trigger.get("spokenResponse")
+    spoken = ran.get("spokenResponse") or trigger.get("spokenResponse")
+    portal_request = next(
+        (
+            item.get("result")
+            for item in (ran.get("actions") or [])
+            if str(item.get("type")) == "portal_information_request"
+        ),
+        None,
+    )
+    if isinstance(portal_request, dict):
+        if portal_request.get("speak") is False:
+            spoken = ""
+        elif portal_request.get("message"):
+            spoken = portal_request.get("message")
+        base["portalInformation"] = portal_request
+        base["speak"] = bool(portal_request.get("speak")) and session_connected
+        if portal_request.get("acknowledgement"):
+            base["acknowledgement"] = portal_request.get("acknowledgement")
+        if not session_connected:
+            spoken = ""
+            base["speak"] = False
+            base["reason"] = "disconnected"
+    base["spokenResponse"] = spoken
     base["eventId"] = ran.get("eventId")
     base["actions"] = ran.get("actions") or []
     base["assessment"] = ran.get("assessment")
     base["portalReport"] = ran.get("portalReport")
+    base["sessionId"] = session_id
+    base["agentType"] = agent_type
     if not dry_run:
         _mark_fire(trigger, agent_id)
     await _record_history(

@@ -867,6 +867,7 @@ async def effective_triggers_for_agent(db: AsyncSession, agent_id: str) -> list[
         item = _public_agent_trigger(row)
         item["source"] = row.source
         item["agentId"] = agent_id
+        item["libraryType"] = LIBRARY_CARE if item.get("integration") == LIBRARY_CARE else LIBRARY_DEVICE
         effective.append(item)
 
     assignments = (
@@ -900,6 +901,7 @@ async def effective_triggers_for_agent(db: AsyncSession, agent_id: str) -> list[
                     "sourceItemId": item["id"],
                     "pendingReview": pending,
                     "enabled": bool(merged.get("enabled")) and not pending,
+                    "libraryType": library.library_type or LIBRARY_DEVICE,
                 }
             )
             effective.append(merged)
@@ -915,6 +917,18 @@ async def agent_trigger_section(db: AsyncSession, agent_id: str) -> dict[str, An
     assigned = []
     for assignment in assignments:
         library = await get_library(db, assignment.library_id)
+        triggers: list[dict[str, Any]] = []
+        if library is not None:
+            overrides = {
+                row.library_item_id: row
+                for row in (
+                    await db.execute(
+                        select(CcTriggerOverride).where(CcTriggerOverride.assignment_id == assignment.id)
+                    )
+                ).scalars().all()
+            }
+            for item in await list_library_items(db, assignment.library_id):
+                triggers.append(_apply_override(item, overrides.get(item["id"])))
         assigned.append(
             {
                 "libraryId": assignment.library_id,
@@ -922,7 +936,7 @@ async def agent_trigger_section(db: AsyncSession, agent_id: str) -> dict[str, An
                 "enabled": bool(assignment.enabled),
                 "pendingReview": bool(assignment.pending_review),
                 "source": SOURCE_ASSIGNED,
-                "triggers": await list_library_items(db, assignment.library_id) if library else [],
+                "triggers": triggers,
             }
         )
     owned = (

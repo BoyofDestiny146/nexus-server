@@ -712,7 +712,7 @@ def test_engine_dispatches_sales_without_rewriting_care_runner():
     assert "await run_for_agent(db, agent_id, for_date)" in ENGINE_SRC
     assert "await run_for_agent(db, agent_id, for_date," not in ENGINE_SRC
     assert "run_sales_for_agent" in ENGINE_SRC
-    assert 'TriageResult("low", 0.0, [], [])' in RUNNER_SRC
+    assert 'TriageResult.unavailable("no_source_messages")' in RUNNER_SRC
     assert '"num_predict": 300' in RUNNER_SRC
     assert "/assessment/current" in ASSESSMENT_ROUTER_SRC
     assert "sessionId" in ASSESSMENT_ROUTER_SRC

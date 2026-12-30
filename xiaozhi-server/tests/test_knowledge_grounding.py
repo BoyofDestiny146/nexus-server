@@ -333,7 +333,7 @@ def test_search_device_knowledge_fail_open(monkeypatch):
 
 def test_chat_path_preserves_persona_and_existing_llm_flow(monkeypatch):
     conn_src = (ROOT / "core" / "connection.py").read_text()
-    chat_fn = conn_src.split("def chat(self, query, tool_call=False, depth=0):", 1)[1]
+    chat_fn = conn_src.split("def chat(self, query, tool_call=False, depth=0, generation=None, session_id=None):", 1)[1]
     chat_fn = chat_fn.split("\n    def ", 1)[0]
     assert "SentenceType.FIRST" in chat_fn
     assert "_cc_ground_llm_messages" in chat_fn

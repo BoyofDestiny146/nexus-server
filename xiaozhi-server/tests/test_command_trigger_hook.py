@@ -13,6 +13,7 @@ def test_start_to_chat_runs_triggers_before_llm():
     assert start.index("post_revel_command") < start.index("post_command_trigger")
     assert start.index("post_command_trigger") < start.index("conn.chat")
     assert "trigger.get(\"handled\")" in start
+    assert "return" in start.split("trigger.get(\"handled\")", 1)[1].split("handle_user_intent", 1)[0]
 
 
 def test_existing_revel_tools_remain():

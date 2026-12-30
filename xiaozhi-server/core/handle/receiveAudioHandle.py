@@ -2,6 +2,7 @@ from core.handle.sendAudioHandle import send_stt_message
 from core.handle.intentHandler import handle_user_intent
 from core.utils.output_counter import check_device_output_limit
 from core.handle.abortHandle import handleAbortMessage
+import threading
 import time
 import asyncio
 import json
@@ -80,6 +81,12 @@ async def startToChat(conn, text):
     if conn.client_is_speaking:
         await handleAbortMessage(conn)
 
+    from core.handle.portal_speech_turn import begin_new_speech_turn, speech_turn_cancelled
+
+    # New-turn boundary: a previous interrupted conversation must not silence
+    # this utterance. Cancellation of this turn will set client_abort again.
+    speech_generation = begin_new_speech_turn(conn)
+
     from core.revel_wake import strip_wake_prefix, utterance_from_asr_text
 
     utterance = utterance_from_asr_text(actual_text)
@@ -114,15 +121,24 @@ async def startToChat(conn, text):
                 command.get("executed"),
             )
             await send_stt_message(conn, utterance)
+            if speech_turn_cancelled(conn, speech_generation):
+                from core.handle.portal_speech_turn import complete_user_reply_wait
+
+                complete_user_reply_wait(conn, speech_generation)
+                return
             speak = getattr(conn, "_cc_speak_now", None)
             if callable(speak):
                 try:
                     speak(
                         "That display command isn't available yet.",
                         log_turn=False,
+                        generation=speech_generation,
                     )
                 except Exception:
                     pass
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+
+            complete_user_reply_wait(conn, speech_generation)
             return
         # Wake prefix hit, no enabled Revel phrase: Qwen gets the remainder.
         chat_text = remainder
@@ -131,18 +147,154 @@ async def startToChat(conn, text):
     # Deterministic command triggers run after ASR and before the LLM.
     # AI-intent triggers stay on the existing function-call path.
     trigger = None
+    acknowledgement_spoken = False
+    checking_speech = "Let me check your recorded readings."
+    portal_turn_id = None
+    stt_started = False
+    portal_wait_status = "done"
     try:
         from config.careconnect_db import lookup_agent_id, post_command_trigger
+        from core.handle.portal_speech_turn import (
+            EXPIRED_SPEECH,
+            PORTAL_ACK_DELAY_S,
+            PORTAL_EVALUATE_WAIT_S,
+            new_portal_turn_id,
+            start_delayed_portal_acknowledgement,
+            wait_for_portal_worker,
+        )
 
         agent_id = getattr(conn, "cc_agent_id", None) or lookup_agent_id(conn.device_id or "")
-        trigger = post_command_trigger(
+        preview = await asyncio.to_thread(
+            post_command_trigger,
             agent_id or "",
             chat_text,
             getattr(conn, "device_id", None),
+            session_id=getattr(conn, "session_id", None),
+            session_connected=True,
+            preview_only=True,
         )
+        if speech_turn_cancelled(conn, speech_generation):
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+
+            complete_user_reply_wait(conn, speech_generation)
+            return
+        preview_conversational = bool(preview and preview.get("matched") and preview.get("conversationalPortal"))
+        result_box: dict = {}
+
+        def _evaluate() -> None:
+            result_box["trigger"] = post_command_trigger(
+                agent_id or "",
+                chat_text,
+                getattr(conn, "device_id", None),
+                session_id=getattr(conn, "session_id", None),
+                session_connected=True,
+            )
+
+        worker = threading.Thread(target=_evaluate, daemon=True)
+        worker.start()
+        wait_started = time.monotonic()
+        portal_wait_status = await wait_for_portal_worker(
+            conn, worker, PORTAL_ACK_DELAY_S, speech_generation
+        )
+        if (
+            portal_wait_status != "cancelled"
+            and worker.is_alive()
+            and preview_conversational
+            and not acknowledgement_spoken
+            and not speech_turn_cancelled(conn, speech_generation)
+        ):
+            pending_turn_id = new_portal_turn_id()
+            try:
+                acknowledgement_spoken = await start_delayed_portal_acknowledgement(
+                    conn,
+                    chat_text,
+                    pending_turn_id,
+                    send_stt_message,
+                    generation=speech_generation,
+                )
+                if acknowledgement_spoken:
+                    portal_turn_id = pending_turn_id
+                    stt_started = True
+            except Exception:
+                acknowledgement_spoken = False
+        remaining = PORTAL_EVALUATE_WAIT_S - (time.monotonic() - wait_started)
+        if worker.is_alive() and remaining > 0 and portal_wait_status != "cancelled":
+            portal_wait_status = await wait_for_portal_worker(
+                conn, worker, remaining, speech_generation
+            )
+        if speech_turn_cancelled(conn, speech_generation) or portal_wait_status == "cancelled":
+            trigger = None
+            portal_wait_status = "cancelled"
+        elif worker.is_alive():
+            # Shared evaluate window expired. Discard a late worker result.
+            trigger = None
+            portal_wait_status = "timeout"
+        else:
+            trigger = result_box.get("trigger")
     except Exception as exc:
         conn.logger.bind(tag=TAG).debug(f"command trigger lookup failed: {exc}")
         trigger = None
+    if portal_wait_status == "cancelled" and not portal_turn_id:
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
+        return
+    if portal_turn_id:
+        from core.handle.portal_speech_turn import (
+            EXPIRED_SPEECH,
+            finish_pending_portal_turn,
+            session_can_speak,
+        )
+
+        if speech_turn_cancelled(conn, speech_generation) or (
+            not getattr(conn, "cc_portal_pending", False) and not session_can_speak(conn)
+        ):
+            await finish_pending_portal_turn(
+                conn,
+                portal_turn_id,
+                None,
+                acknowledgement_spoken,
+                speech_generation,
+            )
+            from core.handle.portal_speech_turn import complete_user_reply_wait
+
+            complete_user_reply_wait(conn, speech_generation)
+            return
+
+        if trigger and trigger.get("handled"):
+            conn.cc_last_revel_action = {
+                "tag": (trigger.get("trigger") or {}).get("name"),
+                "source": "command_trigger",
+                "executed": bool(trigger.get("executed")),
+                "reason": trigger.get("reason"),
+                "intent": trigger.get("command"),
+            }
+            conn.logger.bind(tag=TAG).info(
+                "command trigger handled method=%s command=%s apiAccepted=%s playerExecuted=%s",
+                trigger.get("matchingMethod"),
+                trigger.get("command"),
+                trigger.get("apiAccepted"),
+                trigger.get("playerExecuted"),
+            )
+        pending_trigger = trigger if trigger and trigger.get("handled") else None
+        if pending_trigger is None and portal_wait_status == "timeout":
+            pending_trigger = {"handled": True, "spokenResponse": EXPIRED_SPEECH}
+        await finish_pending_portal_turn(
+            conn,
+            portal_turn_id,
+            pending_trigger,
+            acknowledgement_spoken,
+            speech_generation,
+        )
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
+        return
+    if speech_turn_cancelled(conn, speech_generation):
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
+        return
     if trigger and trigger.get("handled"):
         conn.cc_last_revel_action = {
             "tag": (trigger.get("trigger") or {}).get("name"),
@@ -158,26 +310,57 @@ async def startToChat(conn, text):
             trigger.get("apiAccepted"),
             trigger.get("playerExecuted"),
         )
-        await send_stt_message(conn, chat_text)
-        speak = getattr(conn, "_cc_speak_now", None)
-        spoken = trigger.get("spokenResponse") or "Okay."
-        if callable(speak):
-            try:
-                speak(spoken)
-            except Exception:
-                pass
+        from core.handle.portal_speech_turn import speak_completed_trigger
+
+        await speak_completed_trigger(
+            conn,
+            chat_text,
+            trigger,
+            send_stt_message,
+            acknowledgement_spoken=acknowledgement_spoken,
+            generation=speech_generation,
+        )
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
         return
 
     # 首先进行意图分析，使用实际文本内容
-    intent_handled = await handle_user_intent(conn, chat_text)
+    intent_handled = await handle_user_intent(
+        conn, chat_text, generation=speech_generation
+    )
+    if speech_turn_cancelled(conn, speech_generation):
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
+        return
 
     if intent_handled:
         # 如果意图已被处理，不再进行聊天
+        from core.handle.portal_speech_turn import (
+            complete_user_reply_wait,
+            intent_reply_pending,
+        )
+
+        if intent_reply_pending(conn, speech_generation):
+            return
+        complete_user_reply_wait(conn, speech_generation)
         return
 
     # 意图未被处理，继续常规聊天流程，使用实际文本内容
     await send_stt_message(conn, chat_text)
-    conn.executor.submit(conn.chat, chat_text)
+    if speech_turn_cancelled(conn, speech_generation):
+        from core.handle.portal_speech_turn import complete_user_reply_wait
+
+        complete_user_reply_wait(conn, speech_generation)
+        return
+    conn.cc_chat_generation = speech_generation
+    conn.executor.submit(
+        conn.chat,
+        chat_text,
+        generation=speech_generation,
+        session_id=getattr(conn, "session_id", None),
+    )
 
 
 async def no_voice_close_connect(conn, have_voice):
@@ -216,7 +399,15 @@ async def max_out_size(conn):
     await send_stt_message(conn, text)
     file_path = "config/assets/max_output_size.wav"
     opus_packets, _ = audio_to_data(file_path)
-    conn.tts.tts_audio_queue.put((SentenceType.LAST, opus_packets, text))
+    from core.handle.portal_speech_turn import current_speech_generation, enqueue_tts_audio
+
+    enqueue_tts_audio(
+        conn.tts,
+        SentenceType.LAST,
+        opus_packets,
+        text,
+        current_speech_generation(conn),
+    )
     conn.close_after_chat = True
 
 
@@ -235,7 +426,10 @@ async def check_bind_device(conn):
         # 播放提示音
         music_path = "config/assets/bind_code.wav"
         opus_packets, _ = audio_to_data(music_path)
-        conn.tts.tts_audio_queue.put((SentenceType.FIRST, opus_packets, text))
+        from core.handle.portal_speech_turn import current_speech_generation, enqueue_tts_audio
+
+        bind_generation = current_speech_generation(conn)
+        enqueue_tts_audio(conn.tts, SentenceType.FIRST, opus_packets, text, bind_generation)
 
         # 逐个播放数字
         for i in range(6):  # 确保只播放6位数字
@@ -243,14 +437,22 @@ async def check_bind_device(conn):
                 digit = conn.bind_code[i]
                 num_path = f"config/assets/bind_code/{digit}.wav"
                 num_packets, _ = audio_to_data(num_path)
-                conn.tts.tts_audio_queue.put((SentenceType.MIDDLE, num_packets, None))
+                enqueue_tts_audio(conn.tts, SentenceType.MIDDLE, num_packets, None, bind_generation)
             except Exception as e:
                 conn.logger.bind(tag=TAG).error(f"播放数字音频失败: {e}")
                 continue
-        conn.tts.tts_audio_queue.put((SentenceType.LAST, [], None))
+        enqueue_tts_audio(conn.tts, SentenceType.LAST, [], None, bind_generation)
     else:
         text = f"没有找到该设备的版本信息，请正确配置 OTA地址，然后重新编译固件。"
         await send_stt_message(conn, text)
         music_path = "config/assets/bind_not_found.wav"
         opus_packets, _ = audio_to_data(music_path)
-        conn.tts.tts_audio_queue.put((SentenceType.LAST, opus_packets, text))
+        from core.handle.portal_speech_turn import current_speech_generation, enqueue_tts_audio
+
+        enqueue_tts_audio(
+            conn.tts,
+            SentenceType.LAST,
+            opus_packets,
+            text,
+            current_speech_generation(conn),
+        )

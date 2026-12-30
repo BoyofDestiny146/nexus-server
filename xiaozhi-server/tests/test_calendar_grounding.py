@@ -21,6 +21,8 @@ PERSONA = "You are Betty, a warm companion."
 
 def test_appointment_question_is_detected():
     assert should_ground_calendar(QUERY) is True
+    assert should_ground_calendar("When is my next appointment?") is True
+    assert should_ground_calendar("What is my next appointment?") is True
     assert should_ground_calendar("hello") is False
 
 

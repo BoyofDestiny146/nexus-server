@@ -245,11 +245,17 @@ async def complete_with_ollama(model: str, system: str, user: str) -> str:
         raise APIException(503, "Ashley is unavailable")
     try:
         payload = response.json()
-        content = payload.get("message", {}).get("content", "")
     except ValueError as exc:
         raise APIException(503, "Ashley is unavailable") from exc
+    from .resident_speech import looks_like_provider_error, safe_resident_text
+
+    if isinstance(payload, dict) and payload.get("error"):
+        return json.dumps({"message": safe_resident_text("api_error"), "followUpQuestion": ""})
+    content = payload.get("message", {}).get("content", "") if isinstance(payload, dict) else ""
     if not isinstance(content, str) or content.strip() == "":
         raise APIException(503, "Ashley is unavailable")
+    if looks_like_provider_error(content):
+        return json.dumps({"message": safe_resident_text(content), "followUpQuestion": ""})
     return content
 
 
@@ -304,6 +310,10 @@ async def handle_sam_conversation(
         question,
     ])
     raw = await (complete or complete_with_ollama)(chosen_model, SAM_INSTRUCTIONS, user)
+    from .resident_speech import looks_like_provider_error, safe_resident_text
+
+    if looks_like_provider_error(raw):
+        raw = json.dumps({"message": safe_resident_text(raw), "followUpQuestion": ""})
     try:
         parsed = json.loads(raw)
     except ValueError:

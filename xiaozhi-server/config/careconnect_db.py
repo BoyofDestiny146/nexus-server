@@ -90,6 +90,10 @@ COMMAND_TRIGGER_URL = os.environ.get(
     "CC_COMMAND_TRIGGER_URL",
     "http://127.0.0.1:8080/api/internal/command-triggers/evaluate",
 )
+PORTAL_SPEECH_DELIVERED_URL = os.environ.get(
+    "CC_PORTAL_SPEECH_DELIVERED_URL",
+    "http://127.0.0.1:8080/api/internal/portal-information/speech-delivered",
+)
 KNOWLEDGE_SEARCH_URL = os.environ.get(
     "CC_KNOWLEDGE_SEARCH_URL",
     "http://127.0.0.1:8080/api/internal/device/{mac}/knowledge-search",
@@ -449,6 +453,39 @@ def fetch_session_persona(mac_address: str) -> Optional[dict]:
     return None
 
 
+def lookup_agent_language(mac_address: str) -> Optional[str]:
+    """Return the bound Agent language or lang_code. Never returns secrets."""
+    if not mac_address:
+        return None
+    candidates = _mac_lookup_candidates(mac_address)
+    if not candidates:
+        return None
+    sql = """
+        SELECT a.language, a.lang_code
+          FROM ai_device d
+          JOIN ai_agent a ON a.id = d.agent_id
+         WHERE d.mac_address = %s
+         LIMIT 1
+    """
+    try:
+        conn = _connect()
+        try:
+            with conn.cursor() as cur:
+                for cand in candidates:
+                    cur.execute(sql, (cand,))
+                    row = cur.fetchone()
+                    if not row:
+                        continue
+                    language = (row[0] or "").strip() if row[0] else ""
+                    lang_code = (row[1] or "").strip() if len(row) > 1 and row[1] else ""
+                    return language or lang_code or None
+        finally:
+            conn.close()
+    except Exception:
+        return None
+    return None
+
+
 def lookup_agent_persona(mac_address: str) -> Optional[dict]:
     """Return agent persona including optional ``bot_name`` command prefix.
 
@@ -593,21 +630,38 @@ def post_command_trigger(
     agent_id: str,
     utterance: str,
     device_mac: str | None,
+    session_id: str | None = None,
+    message_id: int | None = None,
+    session_connected: bool = True,
+    preview_only: bool = False,
+    timeout_s: float | None = None,
 ) -> dict | None:
     """Evaluate deterministic command triggers. No secrets."""
     token = _token()
     if not token or not agent_id or not utterance:
         return None
+    payload = {
+        "agentId": agent_id,
+        "utterance": (utterance or "")[:1024],
+        "deviceMac": device_mac,
+        "sessionConnected": bool(session_connected),
+        "previewOnly": bool(preview_only),
+    }
+    if session_id:
+        payload["sessionId"] = str(session_id)[:80]
+    if message_id is not None:
+        payload["messageId"] = int(message_id)
+    # Conversational Portal answers may take up to 25 seconds, plus a short
+    # local processing margin. XiaoZhi cannot know Request Mode until evaluate
+    # returns, so the shared wait covers that window. Structured and Bio-Watch
+    # calls still finish inside their existing shorter clocks.
+    wait_s = 2.0 if preview_only else float(timeout_s if timeout_s is not None else 28.0)
     try:
         resp = httpx.post(
             COMMAND_TRIGGER_URL,
-            json={
-                "agentId": agent_id,
-                "utterance": (utterance or "")[:1024],
-                "deviceMac": device_mac,
-            },
+            json=payload,
             headers={"X-Internal-Token": token},
-            timeout=12.0,
+            timeout=wait_s,
         )
         if resp.status_code >= 400:
             log.warning("command trigger http=%s", resp.status_code)
@@ -620,6 +674,29 @@ def post_command_trigger(
     except Exception as e:
         log.debug("careconnect_db.post_command_trigger failed (non-fatal): %s", e)
     return None
+
+
+def mark_portal_speech_delivered(
+    agent_id: str,
+    request_id: str,
+    session_id: str | None = None,
+) -> None:
+    """Record originating-turn speech transmission. Not speaker playback."""
+    token = _token()
+    if not token or not agent_id or not request_id:
+        return
+    payload = {"agentId": agent_id, "requestId": str(request_id)[:64]}
+    if session_id:
+        payload["sessionId"] = str(session_id)[:80]
+    try:
+        httpx.post(
+            PORTAL_SPEECH_DELIVERED_URL,
+            json=payload,
+            headers={"X-Internal-Token": token},
+            timeout=0.5,
+        )
+    except Exception as e:
+        log.debug("careconnect_db.mark_portal_speech_delivered failed (non-fatal): %s", e)
 
 
 def post_revel_command(
