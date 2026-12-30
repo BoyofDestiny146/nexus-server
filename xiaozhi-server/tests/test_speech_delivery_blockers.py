@@ -183,7 +183,7 @@ async def test_failed_speech_after_dequeue_without_audio_is_retryable(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_superseded_speech_after_dequeue_without_audio_is_retryable(monkeypatch):
+async def test_superseded_speech_after_dequeue_without_audio_is_not_retried(monkeypatch):
     monkeypatch.setattr(
         "core.api.speak_handler._expected_internal_token", lambda: "secret"
     )
@@ -209,7 +209,7 @@ async def test_superseded_speech_after_dequeue_without_audio_is_retryable(monkey
     resp = await handle_device_speak(req)
     body = json.loads(resp.body)
     assert body["spoken"] == 0
-    assert body.get("retry") is True
+    assert body.get("retry") is False
     assert body.get("accepted") is False
 
 

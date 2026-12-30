@@ -142,6 +142,7 @@ async def notify_xiaozhi_speak(
         spoken = 0
         accepted = False
         transmitting = False
+        uncertain = False
         retry = True
         if isinstance(body, dict):
             try:
@@ -150,11 +151,12 @@ async def notify_xiaozhi_speak(
                 spoken = 0
             accepted = bool(body.get("accepted") or spoken)
             transmitting = bool(body.get("transmitting"))
+            uncertain = bool(body.get("uncertain"))
             if "retry" in body:
                 retry = bool(body.get("retry"))
-            elif spoken or transmitting:
+            elif spoken or transmitting or uncertain:
                 retry = False
-        return {
+        result = {
             "attempted": True,
             "ok": bool(spoken),
             "spoken": spoken,
@@ -163,6 +165,10 @@ async def notify_xiaozhi_speak(
             "transmitting": transmitting,
             "retry": retry,
         }
+        if uncertain:
+            result["uncertain"] = True
+            result["retry"] = False
+        return result
     except (httpx.ConnectTimeout, httpx.WriteTimeout, httpx.PoolTimeout) as exc:
         log.warning(
             "xiaozhi speak accept timeout device=%s mac=%s err=%s",

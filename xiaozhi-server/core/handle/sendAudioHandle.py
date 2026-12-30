@@ -33,14 +33,13 @@ def _careconnect_persist(conn, chat_type: int, text: str) -> None:
 
 async def sendAudioMessage(conn, sentenceType, audios, text, speech_generation=None):
     from core.handle.portal_speech_turn import (
+        claim_owned_transmission,
         mark_owned_transmission_completed,
-        mark_speech_transmitting,
         tts_message_owns,
     )
 
-    if not tts_message_owns(conn, speech_generation):
+    if not claim_owned_transmission(conn, speech_generation):
         return
-    mark_speech_transmitting(conn, speech_generation)
 
     # 发送句子开始消息
     conn.logger.bind(tag=TAG).info(f"发送音频消息: {sentenceType}, {text}")

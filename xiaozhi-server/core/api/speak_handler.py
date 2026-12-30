@@ -219,41 +219,46 @@ async def handle_device_speak(request: web.Request) -> web.Response:
     transmitting = False
     accepted = spoken > 0
     retry = spoken == 0
+    uncertain = False
+    succeeded = spoken > 0
+    retryable_failure = False
     from core.handle.portal_speech_turn import speech_transmission_started
 
     for handler in matched:
         outcome = getattr(handler, "_cc_last_speak_outcome", None)
         generation = getattr(handler, "_cc_last_speak_generation", None)
         started = speech_transmission_started(handler, generation)
-        if outcome == "transmitted":
+        if outcome == "transmitted" or started or outcome == "transmitting":
+            succeeded = True
             accepted = True
             retry = False
-        elif outcome == "transmitting":
-            transmitting = True
-            accepted = True
-            retry = False
-        elif outcome in {"queued", "dequeued"}:
-            if started:
+            if outcome == "transmitting" or (started and outcome != "transmitted"):
                 transmitting = True
-                accepted = True
-                retry = False
-            else:
-                accepted = False
-                retry = True
-        elif outcome == "uncertain":
-            if started:
-                accepted = True
-                retry = False
-            else:
-                accepted = False
-                retry = True
-        elif outcome in {"cancelled", "superseded", "failed"}:
-            if started:
-                accepted = True
-                retry = False
-            else:
-                accepted = False
-                retry = True
+            continue
+        if outcome == "uncertain":
+            uncertain = True
+            continue
+        if outcome == "superseded":
+            continue
+        if outcome in {"queued", "dequeued", "cancelled", "failed"}:
+            retryable_failure = True
+    if succeeded:
+        accepted = True
+        retry = False
+    elif uncertain:
+        # Playback is uncertain. Do not retry while the original utterance may
+        # still transmit. This is not physical playback acknowledgement.
+        accepted = True
+        retry = False
+    elif retryable_failure:
+        accepted = False
+        retry = True
+    elif any(
+        getattr(handler, "_cc_last_speak_outcome", None) == "superseded"
+        for handler in matched
+    ):
+        accepted = False
+        retry = False
     return web.json_response(
         {
             "ok": True,
@@ -261,6 +266,7 @@ async def handle_device_speak(request: web.Request) -> web.Response:
             "matched": int(spoken),
             "accepted": accepted,
             "transmitting": transmitting,
+            "uncertain": uncertain,
             "retry": retry,
         }
     )

@@ -1164,6 +1164,8 @@ class ConnectionHandler:
             if generation is not None and speech_transmission_started(self, generation):
                 return True
             abandon_incomplete_speech_enqueue(self, generation)
+            if generation is not None and speech_transmission_started(self, generation):
+                return True
             return False
 
     def _cc_begin_open_speech(self, generation: int | None = None) -> bool:
@@ -1340,16 +1342,27 @@ class ConnectionHandler:
                         except Exception:
                             spoken = False
                         transmitted = False
+                        no_retry = False
                         if spoken and generation is not None:
                             from core.handle.portal_speech_turn import (
                                 SPEECH_TRANSMITTED,
+                                SPEECH_TRANSMITTING,
+                                SPEECH_UNCERTAIN,
+                                speech_transmission_started,
                                 wait_for_owned_transmission,
                             )
 
                             outcome = await wait_for_owned_transmission(self, generation)
                             transmitted = outcome == SPEECH_TRANSMITTED
-                        if transmitted:
-                            # Owned transmission only. Firmware does not confirm playback.
+                            no_retry = (
+                                transmitted
+                                or outcome in {SPEECH_TRANSMITTING, SPEECH_UNCERTAIN}
+                                or speech_transmission_started(self, generation)
+                            )
+                        if no_retry:
+                            # Owned transmission only is not enough to retry:
+                            # partial send or uncertain playback also must not retry.
+                            # Firmware does not confirm playback.
                             _cc_rem.mark_fired(agent_id, reminder_id)
                         else:
                             _cc_rem.release_reminder_claim(agent_id, reminder_id)
