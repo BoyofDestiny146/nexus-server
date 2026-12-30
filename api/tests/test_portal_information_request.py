@@ -24,6 +24,7 @@ from careconnect_api.models import (
     SysUser,
 )
 from careconnect_api.portal_information_mock import reset_mock, set_mock_mode
+from tests.portal_auth_helpers import enable_authorized_mock_portal
 from careconnect_api.portal_information_request import (
     originating_delivery_target,
     validate_portal_response,
@@ -95,6 +96,15 @@ async def admin_token(client: AsyncClient, db_session: AsyncSession) -> str:
     await db_session.commit()
     token, _expire = issue_token(user.id, user.username, ROLE_ROOT)
     return token
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _authorized_mock_portal(
+    client: AsyncClient, admin_token: str, monkeypatch
+) -> None:
+    await enable_authorized_mock_portal(
+        client, admin_token, monkeypatch, [SOLID, VIRTUAL, SOLID_B, OTHER]
+    )
 
 
 def _auth(token: str) -> dict[str, str]:

@@ -24,6 +24,7 @@ from careconnect_api.models import (
     SysUser,
 )
 from careconnect_api.portal_information_mock import reset_mock
+from tests.portal_auth_helpers import enable_authorized_mock_portal
 from careconnect_api.portal_information_request import (
     mark_portal_speech_delivered,
     replay_or_suppress_duplicate,
@@ -131,8 +132,9 @@ async def _assign_info_library(client: AsyncClient, token: str) -> None:
 
 @pytest.mark.asyncio
 async def test_duplicate_replay_speaks_unheard_stored_answer(
-    client: AsyncClient, admin_token: str, db_session: AsyncSession
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
 ):
+    await enable_authorized_mock_portal(client, admin_token, monkeypatch, [SOLID])
     await _assign_info_library(client, admin_token)
     first = await evaluate_conversation_turn(
         db_session,
@@ -179,8 +181,9 @@ async def test_duplicate_replay_speaks_unheard_stored_answer(
 
 @pytest.mark.asyncio
 async def test_duplicate_replay_suppresses_transmitted_answer(
-    client: AsyncClient, admin_token: str, db_session: AsyncSession
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
 ):
+    await enable_authorized_mock_portal(client, admin_token, monkeypatch, [SOLID])
     await _assign_info_library(client, admin_token)
     first = await evaluate_conversation_turn(
         db_session,
@@ -209,8 +212,9 @@ async def test_duplicate_replay_suppresses_transmitted_answer(
 
 @pytest.mark.asyncio
 async def test_cancelled_unheard_answer_is_not_suppressed_by_spoken_text(
-    client: AsyncClient, admin_token: str, db_session: AsyncSession
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
 ):
+    await enable_authorized_mock_portal(client, admin_token, monkeypatch, [SOLID])
     await _assign_info_library(client, admin_token)
     first = await evaluate_conversation_turn(
         db_session,
@@ -393,9 +397,9 @@ async def test_missing_adapter_marker_does_not_skip_live_replay_checks(
 
 @pytest.mark.asyncio
 async def test_designated_device_replay_uses_speaking_mac(
-    db_session: AsyncSession, admin_token: str, monkeypatch
+    client: AsyncClient, db_session: AsyncSession, admin_token: str, monkeypatch
 ):
-    _ = admin_token
+    await enable_authorized_mock_portal(client, admin_token, monkeypatch, [SOLID])
 
     class _Mapped:
         account_id = ACCOUNT_A
@@ -453,8 +457,9 @@ async def test_designated_device_replay_uses_speaking_mac(
 
 @pytest.mark.asyncio
 async def test_disconnected_duplicate_does_not_request_speech(
-    client: AsyncClient, admin_token: str, db_session: AsyncSession
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
 ):
+    await enable_authorized_mock_portal(client, admin_token, monkeypatch, [SOLID])
     await _assign_info_library(client, admin_token)
     first = await evaluate_conversation_turn(
         db_session,

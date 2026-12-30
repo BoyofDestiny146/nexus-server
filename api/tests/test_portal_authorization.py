@@ -228,10 +228,12 @@ async def test_global_off_blocks_live_post(
     hit = await evaluate_conversation_turn(
         db_session, utterance="What is my heart rate?", agent_id=SOLID, session_id="s-global-off", device_mac=MAC
     )
-    assert hit["portalInformation"]["adapter"] == "mock"
+    assert hit["portalInformation"]["adapter"] == "none"
     assert hit["portalInformation"]["posted"] is False
     assert posted["count"] == 0
-    assert hit["spokenResponse"] == HEART_SPEECH
+    assert hit["portalInformation"]["reason"] == "execution_disabled"
+    assert hit["spokenResponse"] == "The portal information is unavailable right now."
+    assert HEART_SPEECH not in (hit["spokenResponse"] or "")
 
 
 @pytest.mark.asyncio

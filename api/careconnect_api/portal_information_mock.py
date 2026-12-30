@@ -549,8 +549,20 @@ def _mock_conversational(request: dict[str, Any]) -> tuple[int | None, Any, str 
                 "aiStatus": "not_requested",
             }
         )
+        names: list[str] = []
+        raw_caregivers = facts.get("caregivers")
+        if isinstance(raw_caregivers, list):
+            for item in raw_caregivers:
+                if isinstance(item, dict):
+                    name = str(item.get("displayName") or "").strip()
+                else:
+                    name = str(item).strip()
+                if name and name not in names:
+                    names.append(name)
+        if not names:
+            return 200, _unavailable(request), None
         body = build_success_response(request, facts)
-        body["spoken"] = "Assigned caregivers: Alex Rivera."
+        body["spoken"] = "Assigned caregivers: " + ", ".join(names) + "."
         return 200, body, None
     metrics = catalog.get("metrics") or {}
     spo2 = metrics.get(("j_style", "spo2"))

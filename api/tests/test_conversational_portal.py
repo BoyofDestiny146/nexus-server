@@ -26,6 +26,7 @@ from careconnect_api.portal_information_fixture import (
     load_conversational_portal_information_fixture,
 )
 from careconnect_api.portal_information_mock import reset_mock, set_mock_mode
+from tests.portal_auth_helpers import enable_authorized_mock_portal
 from careconnect_api.portal_information_request import (
     bridgingcare_request_payload,
     validate_portal_response,
@@ -95,6 +96,15 @@ async def admin_token(client: AsyncClient, db_session: AsyncSession) -> str:
     await db_session.commit()
     token, _expire = issue_token(user.id, user.username, ROLE_ROOT)
     return token
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _authorized_mock_portal(
+    client: AsyncClient, admin_token: str, monkeypatch
+) -> None:
+    await enable_authorized_mock_portal(
+        client, admin_token, monkeypatch, [SOLID, VIRTUAL]
+    )
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -254,13 +264,13 @@ async def test_solid_conversational_oxygen_speaks_bridgingcare_text(
 ):
     captured: dict[str, object] = {}
 
-    async def _capture(payload):
+    async def _capture(payload, transport=None, timeout_s=None):
         captured.update(payload)
         from careconnect_api.portal_information_mock import mock_portal_information
 
         return await mock_portal_information(payload)
 
-    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _capture)
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _capture)
     await _assign_library(
         client,
         admin_token,
@@ -455,13 +465,13 @@ async def test_conversational_fourteen_day_question(
 ):
     captured: dict[str, object] = {}
 
-    async def _capture(payload):
+    async def _capture(payload, transport=None, timeout_s=None):
         captured.update(payload)
         from careconnect_api.portal_information_mock import mock_portal_information
 
         return await mock_portal_information(payload)
 
-    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _capture)
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _capture)
     await _assign_library(
         client,
         admin_token,
@@ -488,13 +498,13 @@ async def test_conversational_historical_comparison(
 ):
     captured: dict[str, object] = {}
 
-    async def _capture(payload):
+    async def _capture(payload, transport=None, timeout_s=None):
         captured.update(payload)
         from careconnect_api.portal_information_mock import mock_portal_information
 
         return await mock_portal_information(payload)
 
-    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _capture)
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _capture)
     await _assign_library(
         client,
         admin_token,
@@ -520,13 +530,13 @@ async def test_conversational_question_length_limit(
 ):
     captured: list[dict[str, object]] = []
 
-    async def _capture(payload):
+    async def _capture(payload, transport=None, timeout_s=None):
         captured.append(dict(payload))
         from careconnect_api.portal_information_mock import mock_portal_information
 
         return await mock_portal_information(payload)
 
-    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _capture)
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _capture)
     await _assign_library(
         client,
         admin_token,
@@ -568,7 +578,7 @@ async def test_conversational_ai_timeout_fallback_is_spoken_once(
 ):
     calls = {"count": 0}
 
-    async def _fallback(payload):
+    async def _fallback(payload, transport=None, timeout_s=None):
         calls["count"] += 1
         from careconnect_api.portal_information_mock import build_success_response
 
@@ -587,7 +597,7 @@ async def test_conversational_ai_timeout_fallback_is_spoken_once(
         body["spoken"] = AI_TIMEOUT_SPEECH
         return 200, body, None
 
-    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _fallback)
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _fallback)
     await _assign_library(
         client,
         admin_token,
@@ -617,13 +627,13 @@ async def test_conversational_multiple_phrases_send_one_request(
 ):
     calls = {"count": 0}
 
-    async def _capture(payload):
+    async def _capture(payload, transport=None, timeout_s=None):
         calls["count"] += 1
         from careconnect_api.portal_information_mock import mock_portal_information
 
         return await mock_portal_information(payload)
 
-    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _capture)
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _capture)
     created = await client.post(
         "/api/trigger-libraries",
         json={"name": "Oxygen phrases", "libraryType": "care_wellness"},
@@ -671,13 +681,13 @@ async def test_conversational_caregiver_question(
 ):
     captured: dict[str, object] = {}
 
-    async def _capture(payload):
+    async def _capture(payload, transport=None, timeout_s=None):
         captured.update(payload)
         from careconnect_api.portal_information_mock import mock_portal_information
 
         return await mock_portal_information(payload)
 
-    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _capture)
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _capture)
     await _assign_library(
         client,
         admin_token,
@@ -758,7 +768,7 @@ def test_structured_spoken_limit_is_500():
 async def test_conversational_ai_interpretation_response(
     client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
 ):
-    async def _interpret(payload):
+    async def _interpret(payload, transport=None, timeout_s=None):
         from careconnect_api.portal_information_mock import build_success_response
 
         body = build_success_response(
@@ -779,7 +789,7 @@ async def test_conversational_ai_interpretation_response(
         body["spoken"] = AI_INTERPRETATION_SPEECH
         return 200, body, None
 
-    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _interpret)
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _interpret)
     await _assign_library(
         client,
         admin_token,

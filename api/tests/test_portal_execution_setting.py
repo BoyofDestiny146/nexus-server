@@ -284,10 +284,12 @@ async def test_admin_off_blocks_live_even_when_environment_and_agent_are_on(
     hit = await evaluate_conversation_turn(
         db_session, utterance="What is my heart rate?", agent_id=SOLID, session_id="s-admin-off", device_mac=MAC
     )
-    assert hit["portalInformation"]["adapter"] == "mock"
+    assert hit["portalInformation"]["adapter"] == "none"
     assert hit["portalInformation"]["posted"] is False
     assert posted["count"] == 0
-    assert hit["spokenResponse"] == HEART_SPEECH
+    assert hit["portalInformation"]["reason"] == "execution_disabled"
+    assert hit["spokenResponse"] == "The portal information is unavailable right now."
+    assert HEART_SPEECH not in (hit["spokenResponse"] or "")
 
 
 @pytest.mark.asyncio
@@ -327,8 +329,10 @@ async def test_disable_blocks_new_live_requests_immediately(
     blocked = await evaluate_conversation_turn(
         db_session, utterance="What is my heart rate?", agent_id=SOLID, session_id="s-after-disable", device_mac=MAC
     )
-    assert blocked["portalInformation"]["adapter"] == "mock"
+    assert blocked["portalInformation"]["adapter"] == "none"
     assert blocked["portalInformation"]["posted"] is False
+    assert blocked["portalInformation"]["reason"] == "execution_disabled"
+    assert blocked["spokenResponse"] == "The portal information is unavailable right now."
     assert posted["count"] == 1
 
 

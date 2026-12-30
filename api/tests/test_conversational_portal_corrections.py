@@ -30,6 +30,7 @@ from careconnect_api.portal_information_metrics import (
     REQUEST_TTL_S,
 )
 from careconnect_api.portal_information_mock import reset_mock, set_mock_mode
+from tests.portal_auth_helpers import enable_authorized_mock_portal
 from careconnect_api.settings import settings
 
 SOLID = "795e977e58784702a3b7e309889fbc61"
@@ -159,6 +160,15 @@ async def admin_token(client: AsyncClient, db_session: AsyncSession) -> str:
     await db_session.commit()
     token, _expire = issue_token(user.id, user.username, ROLE_ROOT)
     return token
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _authorized_mock_portal(
+    client: AsyncClient, admin_token: str, monkeypatch
+) -> None:
+    await enable_authorized_mock_portal(
+        client, admin_token, monkeypatch, [SOLID, VIRTUAL]
+    )
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -363,11 +373,11 @@ async def test_disconnected_session_no_retry_and_no_duplicate_speech(
 
     original = mock_mod.mock_portal_information
 
-    async def _counted(payload):
+    async def _counted(payload, transport=None, timeout_s=None):
         calls["count"] += 1
         return await original(payload)
 
-    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _counted)
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _counted)
     first = await evaluate_conversation_turn(
         db_session,
         utterance="What's my oxygen level?",
@@ -422,13 +432,13 @@ async def test_bio_watch_and_conversational_together_do_not_double_send(
         reports["count"] += 1
         return await original_report(*args, **kwargs)
 
-    async def _mock(payload):
+    async def _mock(payload, transport=None, timeout_s=None):
         posts["count"] += 1
         return await original_mock(payload)
 
     monkeypatch.setattr("careconnect_api.bridgingcare_events.request_trigger_report", _report)
     monkeypatch.setattr("careconnect_api.command_trigger_runtime.request_trigger_report", _report, raising=False)
-    monkeypatch.setattr("careconnect_api.portal_information_request.mock_portal_information", _mock)
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _mock)
 
     info = await evaluate_conversation_turn(
         db_session,

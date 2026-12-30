@@ -1,8 +1,10 @@
 """Portal Information Request: request/response, not escalation or notify.
 
 Existing Care & Wellness, escalation, and trigger-report JSON contracts stay
-unchanged. Live Portal POST stays disabled. The mock adapter is the default.
-Nexus never invents missing Portal facts.
+unchanged. Live Portal POST requires global execution and Agent authorization.
+When execution is OFF, Nexus does not retrieve or speak Portal facts.
+Isolated mock adapter tests remain available. Nexus never invents missing
+Portal facts.
 """
 from __future__ import annotations
 
@@ -48,7 +50,7 @@ from .portal_information_metrics import (
     normalize_request_mode,
     sensor_type_matches_device,
 )
-from .portal_information_mock import mock_portal_information, parse_adapter_body
+from .portal_information_mock import parse_adapter_body
 from .portal_information_speech import (
     UNAVAILABLE_SPEECH,
     conversational_speech_from_validated_response,
@@ -484,20 +486,7 @@ async def execute_portal_information_request(
     )
     global_enabled = await portal_execution_runtime_enabled(db)
     individual_enabled = await portal_execute_authorized(db, agent_id)
-    adapter = "http" if global_enabled and individual_enabled else "mock"
-    if global_enabled and not individual_enabled:
-        spoken = UNAUTHORIZED_SPEECH
-        await _store_request(
-            db, context, status="unauthorized", spoken=spoken, response={"reason": "individual_disabled"}
-        )
-        return _result(
-            status="unauthorized",
-            reason="individual_disabled",
-            spoken=spoken,
-            context=context,
-            session_connected=session_connected,
-            adapter="mock",
-        )
+    adapter = "http" if global_enabled and individual_enabled else "none"
     if not context.get("mapped"):
         spoken = UNAUTHORIZED_SPEECH
         reason = str(context.get("mappingReason") or "mapping_unverified")
@@ -520,6 +509,36 @@ async def execute_portal_information_request(
             session_connected=False,
             adapter=adapter,
         )
+    if not global_enabled:
+        spoken = UNAVAILABLE_SPEECH
+        await _store_request(
+            db,
+            context,
+            status="unavailable",
+            spoken=spoken,
+            response={"reason": "execution_disabled"},
+        )
+        return _result(
+            status="unavailable",
+            reason="execution_disabled",
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter="none",
+        )
+    if not individual_enabled:
+        spoken = UNAUTHORIZED_SPEECH
+        await _store_request(
+            db, context, status="unauthorized", spoken=spoken, response={"reason": "individual_disabled"}
+        )
+        return _result(
+            status="unauthorized",
+            reason="individual_disabled",
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter="none",
+        )
 
     try:
         payload = bridgingcare_request_payload(context)
@@ -535,48 +554,57 @@ async def execute_portal_information_request(
             adapter=adapter,
         )
     transmitted = False
-    if adapter == "http":
-        # Fresh committed read immediately before POST. A disable, Agent
-        # revocation, or mapping change blocks a request that is not yet
-        # transmitted. A POST already sent is allowed to finish.
-        live_ok = await fresh_portal_execution_runtime_enabled(db)
-        agent_ok = await fresh_portal_execute_authorized(db, agent_id)
-        mapped_now, mapping_reason_now = await fresh_resolve_portal_mapping(
-            db, agent_id, device_mac=device_mac
+    adapter = "http"
+    # Fresh committed read immediately before POST. A disable, Agent
+    # revocation, or mapping change blocks a request that is not yet
+    # transmitted. A POST already sent is allowed to finish. Execution
+    # OFF never falls back to mock or synthetic resident facts.
+    live_ok = await fresh_portal_execution_runtime_enabled(db)
+    agent_ok = await fresh_portal_execute_authorized(db, agent_id)
+    mapped_now, mapping_reason_now = await fresh_resolve_portal_mapping(
+        db, agent_id, device_mac=device_mac
+    )
+    mapping_ok = mapped_now is not None and (
+        mapped_now.account_id == context.get("accountId")
+        and mapped_now.client_id == context.get("clientId")
+        and mapped_now.companion_id == context.get("companionId")
+    )
+    if not live_ok:
+        spoken = UNAVAILABLE_SPEECH
+        await _store_request(
+            db,
+            context,
+            status="unavailable",
+            spoken=spoken,
+            response={"reason": "execution_disabled"},
         )
-        mapping_ok = mapped_now is not None and (
-            mapped_now.account_id == context.get("accountId")
-            and mapped_now.client_id == context.get("clientId")
-            and mapped_now.companion_id == context.get("companionId")
+        return _result(
+            status="unavailable",
+            reason="execution_disabled",
+            spoken=spoken,
+            context=context,
+            session_connected=session_connected,
+            adapter="none",
         )
-        if not live_ok or not agent_ok or not mapping_ok:
-            adapter = "mock"
-            if not live_ok:
-                http_status, raw_body, error = await mock_portal_information(payload)
-            else:
-                spoken = UNAUTHORIZED_SPEECH
-                reason = "individual_disabled" if not agent_ok else str(mapping_reason_now or "mapping_unverified")
-                await _store_request(
-                    db, context, status="unauthorized", spoken=spoken, response={"reason": reason}
-                )
-                return _result(
-                    status="unauthorized",
-                    reason=reason,
-                    spoken=spoken,
-                    context=context,
-                    session_connected=False,
-                    adapter="mock",
-                )
-        else:
-            timeout_s = None
-            if str(context.get("requestMode") or "") == "conversational":
-                timeout_s = conversational_http_timeout_s(context.get("expiration"))
-            http_status, raw_body, error = await post_portal_information(payload, timeout_s=timeout_s)
-            transmitted = True
-    else:
-        # Mock adapter only. Never POST to a live Portal endpoint.
-        http_status, raw_body, error = await mock_portal_information(payload)
-        adapter = "mock"
+    if not agent_ok or not mapping_ok:
+        spoken = UNAUTHORIZED_SPEECH
+        reason = "individual_disabled" if not agent_ok else str(mapping_reason_now or "mapping_unverified")
+        await _store_request(
+            db, context, status="unauthorized", spoken=spoken, response={"reason": reason}
+        )
+        return _result(
+            status="unauthorized",
+            reason=reason,
+            spoken=spoken,
+            context=context,
+            session_connected=False,
+            adapter="none",
+        )
+    timeout_s = None
+    if str(context.get("requestMode") or "") == "conversational":
+        timeout_s = conversational_http_timeout_s(context.get("expiration"))
+    http_status, raw_body, error = await post_portal_information(payload, timeout_s=timeout_s)
+    transmitted = True
 
     accepted_at = _now()
     expires = _parse_z(str(context.get("expiration")))
@@ -705,7 +733,7 @@ async def execute_portal_information_request(
         and mapped_now.client_id == context.get("clientId")
         and mapped_now.companion_id == context.get("companionId")
     )
-    revoked = (not mapping_ok) or (individual_enabled and not agent_ok) or (transmitted and not live_ok)
+    revoked = (not mapping_ok) or (not agent_ok) or (not live_ok)
     if revoked:
         await _store_request(
             db,
@@ -812,13 +840,6 @@ async def replay_or_suppress_duplicate(
             "requestId": row.request_id,
             "speechDelivered": False,
         }
-    stored_adapter = None
-    try:
-        stored_response = json.loads(row.response_json or "{}")
-        if isinstance(stored_response, dict) and stored_response.get("_nexusAdapter"):
-            stored_adapter = str(stored_response.get("_nexusAdapter"))
-    except (TypeError, ValueError, json.JSONDecodeError):
-        stored_adapter = None
     live_ok = await fresh_portal_execution_runtime_enabled(db)
     agent_ok = await fresh_portal_execute_authorized(db, agent_id)
     mapped_now, _mapping_reason = await fresh_resolve_portal_mapping(
@@ -829,10 +850,8 @@ async def replay_or_suppress_duplicate(
         and (not row.client_id or mapped_now.client_id == row.client_id)
         and (not row.companion_id or mapped_now.companion_id == row.companion_id)
     )
-    # Missing or unknown adapter fails closed: treat as live and recheck
-    # execution plus Agent authorization. Explicit mock answers keep the mock path.
-    live_answer = stored_adapter != "mock"
-    revoked = (not mapping_ok) or (live_answer and (not live_ok or not agent_ok))
+    # Cached Portal answers never bypass execution or Agent authorization.
+    revoked = (not mapping_ok) or (not live_ok) or (not agent_ok)
     if revoked:
         return {
             "duplicateSpeech": True,

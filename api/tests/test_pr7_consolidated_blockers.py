@@ -33,6 +33,7 @@ from careconnect_api.portal_authorization import create_test_association
 from careconnect_api.portal_execution_setting import SETTING_KEY
 from careconnect_api.portal_information_http import PORTAL_INFORMATION_STAGING_URL
 from careconnect_api.portal_information_mock import reset_mock
+from tests.portal_auth_helpers import enable_authorized_mock_portal
 from careconnect_api.portal_information_request import (
     mark_portal_speech_delivered,
     originating_delivery_target,
@@ -316,8 +317,9 @@ async def test_revocation_after_transmit_stores_and_does_not_speak(
 
 @pytest.mark.asyncio
 async def test_duplicate_replay_uses_originating_request_id(
-    client: AsyncClient, admin_token: str, db_session: AsyncSession
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
 ):
+    await enable_authorized_mock_portal(client, admin_token, monkeypatch, [SOLID])
     await _assign_info_library(client, admin_token, SOLID)
     first = await evaluate_conversation_turn(
         db_session,
