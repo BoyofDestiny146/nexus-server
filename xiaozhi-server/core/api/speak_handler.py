@@ -68,7 +68,10 @@ def _queue_server_speech(handler: Any, text: str) -> int | None:
         return None
     queued = speak(text, log_turn=False, generation=generation)
     if queued is False:
-        return None
+        queued_generation = getattr(handler, "cc_last_queued_speech_generation", None)
+        if queued_generation is None or int(queued_generation) != int(generation):
+            return None
+    handler._cc_last_speak_generation = int(generation)
     return int(generation)
 
 
@@ -110,6 +113,7 @@ def speak_on_matching_handlers(
             if outcome == SPEECH_TRANSMITTED:
                 spoken += 1
             handler._cc_last_speak_outcome = outcome
+            handler._cc_last_speak_generation = int(generation)
         except Exception as exc:
             log.warning(
                 "internal speak failed device=%s err=%s",
@@ -152,6 +156,7 @@ async def speak_on_matching_handlers_async(
             if outcome == SPEECH_TRANSMITTED:
                 spoken += 1
             handler._cc_last_speak_outcome = outcome
+            handler._cc_last_speak_generation = int(generation)
         except Exception as exc:
             log.warning(
                 "internal speak failed device=%s err=%s",
@@ -202,14 +207,18 @@ async def handle_device_speak(request: web.Request) -> web.Response:
     )
     for handler in matched:
         handler._cc_last_speak_outcome = None
+        handler._cc_last_speak_generation = None
     spoken = await speak_on_matching_handlers_async(
         ws_server, mac=mac, device_id=device_id, text=text
     )
     transmitting = False
     accepted = spoken > 0
     retry = spoken == 0
+    from core.handle.portal_speech_turn import speech_transmission_started
+
     for handler in matched:
         outcome = getattr(handler, "_cc_last_speak_outcome", None)
+        generation = getattr(handler, "_cc_last_speak_generation", None)
         if outcome in {"queued", "dequeued", "transmitting", "uncertain"}:
             transmitting = transmitting or outcome in {"dequeued", "transmitting"}
             accepted = True
@@ -217,6 +226,10 @@ async def handle_device_speak(request: web.Request) -> web.Response:
         elif outcome == "transmitted":
             accepted = True
             retry = False
+        elif outcome in {"cancelled", "superseded", "failed"}:
+            if speech_transmission_started(handler, generation):
+                accepted = True
+                retry = False
     return web.json_response(
         {
             "ok": True,

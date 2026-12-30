@@ -181,6 +181,44 @@ async def test_calendar_does_not_treat_unaccepted_retry_false_as_delivered(monke
 
 
 @pytest.mark.asyncio
+async def test_calendar_does_not_retry_interrupted_accepted_speech(monkeypatch):
+    calls = {"n": 0}
+
+    async def speak(**kwargs):
+        calls["n"] += 1
+        return {
+            "attempted": True,
+            "ok": False,
+            "spoken": 0,
+            "accepted": True,
+            "retry": False,
+        }
+
+    class Device:
+        mac_address = "e0:72:a1:db:36:40"
+        id = "watcher-e072a1db3640"
+
+    async def bound(db, agent_id):
+        return [Device()]
+
+    monkeypatch.setattr("careconnect_api.calendar_poller.bound_watchers", bound)
+    occ = CalendarOccurrence(
+        provider="google",
+        uid="evt-interrupted",
+        title="Clinic",
+        description="",
+        location="",
+        start=__import__("datetime").datetime(2026, 12, 30, 16, 0),
+        end=__import__("datetime").datetime(2026, 12, 30, 17, 0),
+        all_day=False,
+        recurring=False,
+    )
+    delivered = await deliver_occurrence(None, "agent-betty", occ, speak_fn=speak)
+    assert calls["n"] == 1
+    assert delivered is True
+
+
+@pytest.mark.asyncio
 async def test_calendar_does_not_treat_uncertain_timeout_as_unsent(monkeypatch):
     calls = {"n": 0}
 

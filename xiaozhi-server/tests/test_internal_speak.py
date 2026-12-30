@@ -204,6 +204,86 @@ def test_speak_stays_on_originating_session_and_agent():
     assert other.spoken == []
 
 
+@pytest.mark.asyncio
+async def test_queued_then_false_speak_is_accepted_not_retryable(monkeypatch):
+    monkeypatch.setattr(
+        "core.api.speak_handler._expected_internal_token", lambda: "secret"
+    )
+
+    class QueuedThenFalseHandler(FakeHandler):
+        def _cc_speak_now(self, text: str, log_turn: bool = True, generation: int | None = None):
+            if generation is None:
+                return False
+            self.spoken.append(text)
+            self.log_turns.append(log_turn)
+            from core.handle.portal_speech_turn import (
+                SPEECH_QUEUED,
+                begin_new_speech_turn,
+                record_speech_state,
+            )
+
+            record_speech_state(self, generation, SPEECH_QUEUED)
+            self.cc_last_queued_speech_generation = int(generation)
+            from core.handle.portal_speech_turn import (
+                cancel_speech_turn,
+                mark_speech_transmitting,
+            )
+
+            mark_speech_transmitting(self, generation)
+            cancel_speech_turn(self)
+            return False
+
+    target = QueuedThenFalseHandler("e0:72:a1:db:36:40")
+    app = {"websocket_server": FakeServer([target])}
+    req = FakeRequest(
+        {"X-Internal-Token": "secret"},
+        {"deviceId": CANONICAL, "text": SPOKEN},
+        app,
+    )
+    resp = await handle_device_speak(req)
+    body = json.loads(resp.body)
+    assert target.spoken == [SPOKEN]
+    assert body["spoken"] == 0
+    assert body.get("accepted") is True
+    assert body.get("retry") is False
+
+
+@pytest.mark.asyncio
+async def test_cancelled_speech_after_transmission_started_is_not_retryable(monkeypatch):
+    monkeypatch.setattr(
+        "core.api.speak_handler._expected_internal_token", lambda: "secret"
+    )
+
+    class StartedThenCancelledHandler(FakeHandler):
+        def _cc_speak_now(self, text: str, log_turn: bool = True, generation: int | None = None):
+            if generation is None:
+                return False
+            self.spoken.append(text)
+            self.log_turns.append(log_turn)
+            from core.handle.portal_speech_turn import (
+                cancel_speech_turn,
+                mark_speech_transmitting,
+            )
+
+            mark_speech_transmitting(self, generation)
+            cancel_speech_turn(self)
+            return True
+
+    target = StartedThenCancelledHandler("e0:72:a1:db:36:40")
+    app = {"websocket_server": FakeServer([target])}
+    req = FakeRequest(
+        {"X-Internal-Token": "secret"},
+        {"deviceId": CANONICAL, "text": SPOKEN},
+        app,
+    )
+    resp = await handle_device_speak(req)
+    body = json.loads(resp.body)
+    assert target.spoken == [SPOKEN]
+    assert body["spoken"] == 0
+    assert body.get("accepted") is True
+    assert body.get("retry") is False
+
+
 def test_queued_internal_speech_dropped_by_later_turn_is_not_spoken():
     from core.handle.portal_speech_turn import begin_new_speech_turn
 

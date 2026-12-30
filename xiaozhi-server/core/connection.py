@@ -170,6 +170,8 @@ class ConnectionHandler:
         self.cc_chat_generation = None
         self.cc_last_transmitted_generation = None
         self.cc_speech_delivery_states = {}
+        self.cc_speech_started_generations = set()
+        self.cc_last_queued_speech_generation = None
         self.cc_user_turn_active = False
         self.cc_user_turn_generation = None
         self.cc_user_turn_awaiting_reply = False
@@ -1116,6 +1118,7 @@ class ConnectionHandler:
                     speech_generation=speech_generation,
                 )
             )
+            self.cc_last_queued_speech_generation = speech_generation
             self.tts.tts_one_sentence(
                 self,
                 ContentType.TEXT,
@@ -1132,9 +1135,9 @@ class ConnectionHandler:
             )
             self.llm_finish_task = True
             if not self._cc_owns_turn(generation):
-                return False
+                return True
             if self.client_abort or self.stop_event.is_set():
-                return False
+                return True
             if log_turn:
                 try:
                     from config.careconnect_db import report as _cc_report
@@ -1145,6 +1148,13 @@ class ConnectionHandler:
             return True
         except Exception as e:
             self.logger.bind(tag=TAG).warning(f"careconnect speak_now failed: {e}")
+            queued_generation = getattr(self, "cc_last_queued_speech_generation", None)
+            if (
+                generation is not None
+                and queued_generation is not None
+                and int(queued_generation) == int(generation)
+            ):
+                return True
             return False
 
     def _cc_begin_open_speech(self, generation: int | None = None) -> bool:

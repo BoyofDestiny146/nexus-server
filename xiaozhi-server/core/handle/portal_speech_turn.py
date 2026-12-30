@@ -151,6 +151,23 @@ def record_speech_state(conn: Any, generation: int | None, state: str) -> None:
             if state == SPEECH_QUEUED and current != SPEECH_QUEUED:
                 return
         states[key] = state
+        if state in {SPEECH_DEQUEUED, SPEECH_TRANSMITTING, SPEECH_TRANSMITTED}:
+            started = getattr(conn, "cc_speech_started_generations", None)
+            if not isinstance(started, set):
+                started = set()
+                conn.cc_speech_started_generations = started
+            started.add(key)
+
+
+def speech_transmission_started(conn: Any, generation: int | None) -> bool:
+    """True when owned speech left the queue. Later cancel does not hide that."""
+    if generation is None:
+        return False
+    started = getattr(conn, "cc_speech_started_generations", None)
+    if isinstance(started, set) and int(generation) in started:
+        return True
+    state = speech_delivery_state(conn, generation)
+    return state in {SPEECH_DEQUEUED, SPEECH_TRANSMITTING, SPEECH_TRANSMITTED}
 
 
 def speech_delivery_state(conn: Any, generation: int | None) -> str | None:
