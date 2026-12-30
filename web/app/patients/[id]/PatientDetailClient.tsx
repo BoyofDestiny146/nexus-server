@@ -484,21 +484,19 @@ function PatientDetailView({ id }: { id: string }) {
           <div className="min-w-0">
             <h1 className="display-1 text-slate-deep leading-[1.05]">{agent.agentName}</h1>
             <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12px] text-slate-muted">
-              <RiskBadge
-                level={
-                  latest?.status === "failed" || latest?.status === "unavailable"
-                    ? (latest.lastSuccessful?.riskLevel ?? null)
-                    : (latest?.riskLevel ?? null)
-                }
-                className="px-2.5 py-1 text-[12px]"
-              />
-              {(latest?.status === "failed" || latest?.status === "unavailable") && (
-                <>
-                  <span className="text-slate-line" aria-hidden="true">·</span>
-                  <span data-testid="assessment-status-failed">
-                    assessment {latest.status}
-                  </span>
-                </>
+              {latest?.status === "failed" || latest?.status === "unavailable" ? (
+                <span
+                  data-testid="assessment-status-failed"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-chip text-[12px] tracking-tight bg-bone-soft border border-slate-line/70 text-slate-muted"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-line" />
+                  {latest.status === "unavailable" ? "Unavailable" : "Failed"}
+                </span>
+              ) : (
+                <RiskBadge
+                  level={latest?.riskLevel ?? null}
+                  className="px-2.5 py-1 text-[12px]"
+                />
               )}
               {latest?.confidence != null && latest?.status !== "failed" && latest?.status !== "unavailable" && (
                 <>

@@ -158,6 +158,10 @@ class ConnectionHandler:
         # Last authorized knowledge lookup for this turn (internal metadata only)
         self.cc_last_knowledge = None
         self.cc_last_revel_action = None
+        # Conversational Portal: acknowledgement and answer share one speech turn.
+        self.cc_portal_pending = False
+        self.cc_portal_turn_id = None
+        self.cc_open_speech = False
 
         self.timeout_seconds = (
             int(self.config.get("close_connection_no_voice_time", 120)) + 60
@@ -1082,6 +1086,72 @@ class ConnectionHandler:
                     pass
         except Exception as e:
             self.logger.bind(tag=TAG).warning(f"careconnect speak_now failed: {e}")
+
+    def _cc_begin_open_speech(self) -> bool:
+        """Start one TTS session without sending LAST / tts stop."""
+        try:
+            if self.tts is None:
+                return False
+            if self.client_abort or self.stop_event.is_set():
+                return False
+            self.llm_finish_task = False
+            self.sentence_id = uuid.uuid4().hex
+            self.cc_open_speech = True
+            self.tts.tts_text_queue.put(
+                TTSMessageDTO(
+                    sentence_id=self.sentence_id,
+                    sentence_type=SentenceType.FIRST,
+                    content_type=ContentType.ACTION,
+                )
+            )
+            return True
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"careconnect open speech failed: {e}")
+            self.cc_open_speech = False
+            return False
+
+    def _cc_speak_open_segment(self, text: str, log_turn: bool = True) -> None:
+        """Append a sentence to the active open speech session. Does not finalize."""
+        try:
+            if not text or self.tts is None:
+                return
+            if not getattr(self, "cc_open_speech", False):
+                return
+            if self.client_abort or self.stop_event.is_set():
+                return
+            self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
+            if log_turn:
+                try:
+                    from config.careconnect_db import report as _cc_report
+
+                    _cc_report(self.device_id, getattr(self, "session_id", "") or "", 2, text)
+                except Exception:
+                    pass
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"careconnect open segment failed: {e}")
+
+    def _cc_finish_open_speech(self) -> None:
+        """Close the active speech session so the device can return to listening."""
+        try:
+            if not getattr(self, "cc_open_speech", False):
+                return
+            if self.tts is None or self.client_abort or self.stop_event.is_set():
+                self.cc_open_speech = False
+                self.llm_finish_task = True
+                return
+            self.llm_finish_task = True
+            self.tts.tts_text_queue.put(
+                TTSMessageDTO(
+                    sentence_id=self.sentence_id,
+                    sentence_type=SentenceType.LAST,
+                    content_type=ContentType.ACTION,
+                )
+            )
+            self.cc_open_speech = False
+        except Exception as e:
+            self.cc_open_speech = False
+            self.llm_finish_task = True
+            self.logger.bind(tag=TAG).warning(f"careconnect finish speech failed: {e}")
 
     async def _cc_reminder_loop(self):
         """Per-connection medication/reminder delivery. Every ~20s, speak any

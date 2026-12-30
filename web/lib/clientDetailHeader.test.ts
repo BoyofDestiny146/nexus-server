@@ -55,6 +55,19 @@ test("client name, risk, confidence, language, and id remain in the header", () 
   assert.match(header, /agent\.id\.slice\(0, 12\)/);
 });
 
+test("failed latest assessment shows Failed in the header and keeps last successful history", () => {
+  assert.match(header, /latest\?\.status === "failed"/);
+  assert.match(header, /assessment-status-failed/);
+  assert.match(header, /"Failed"/);
+  assert.doesNotMatch(header, /lastSuccessful\?\.riskLevel/);
+  const panel = readFileSync(
+    join(here, "../components/assessment/CareWellnessPanel.tsx"),
+    "utf8",
+  );
+  assert.match(panel, /Last successful assessment/);
+  assert.match(panel, /latest\.lastSuccessful\?\.riskLevel/);
+});
+
 test("Revel fetching, drawer, and conversation cards remain wired", () => {
   assert.match(detail, /loadRevelStatus\(id, apiGet\)/);
   assert.match(detail, /\[id, knowledgeTick\]/);

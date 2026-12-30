@@ -134,8 +134,14 @@ async def startToChat(conn, text):
     trigger = None
     acknowledgement_spoken = False
     checking_speech = "Let me check your recorded readings."
+    portal_turn_id = None
+    stt_started = False
     try:
         from config.careconnect_db import lookup_agent_id, post_command_trigger
+        from core.handle.portal_speech_turn import (
+            new_portal_turn_id,
+            start_delayed_portal_acknowledgement,
+        )
 
         agent_id = getattr(conn, "cc_agent_id", None) or lookup_agent_id(conn.device_id or "")
         preview = post_command_trigger(
@@ -161,23 +167,57 @@ async def startToChat(conn, text):
         worker = threading.Thread(target=_evaluate, daemon=True)
         worker.start()
         worker.join(1.0)
-        speak = getattr(conn, "_cc_speak_now", None)
         if (
             worker.is_alive()
             and preview_conversational
-            and callable(speak)
             and not acknowledgement_spoken
         ):
+            pending_turn_id = new_portal_turn_id()
             try:
-                speak(checking_speech, log_turn=False)
-                acknowledgement_spoken = True
+                acknowledgement_spoken = await start_delayed_portal_acknowledgement(
+                    conn,
+                    chat_text,
+                    pending_turn_id,
+                    send_stt_message,
+                )
+                if acknowledgement_spoken:
+                    portal_turn_id = pending_turn_id
+                    stt_started = True
             except Exception:
-                pass
+                acknowledgement_spoken = False
         worker.join()
         trigger = result_box.get("trigger")
     except Exception as exc:
         conn.logger.bind(tag=TAG).debug(f"command trigger lookup failed: {exc}")
         trigger = None
+    if portal_turn_id:
+        from core.handle.portal_speech_turn import finish_pending_portal_turn, session_can_speak
+
+        if not getattr(conn, "cc_portal_pending", False) and not session_can_speak(conn):
+            return
+
+        if trigger and trigger.get("handled"):
+            conn.cc_last_revel_action = {
+                "tag": (trigger.get("trigger") or {}).get("name"),
+                "source": "command_trigger",
+                "executed": bool(trigger.get("executed")),
+                "reason": trigger.get("reason"),
+                "intent": trigger.get("command"),
+            }
+            conn.logger.bind(tag=TAG).info(
+                "command trigger handled method=%s command=%s apiAccepted=%s playerExecuted=%s",
+                trigger.get("matchingMethod"),
+                trigger.get("command"),
+                trigger.get("apiAccepted"),
+                trigger.get("playerExecuted"),
+            )
+        await finish_pending_portal_turn(
+            conn,
+            portal_turn_id,
+            trigger if trigger and trigger.get("handled") else None,
+            acknowledgement_spoken,
+        )
+        return
     if trigger and trigger.get("handled"):
         conn.cc_last_revel_action = {
             "tag": (trigger.get("trigger") or {}).get("name"),
@@ -193,23 +233,15 @@ async def startToChat(conn, text):
             trigger.get("apiAccepted"),
             trigger.get("playerExecuted"),
         )
-        await send_stt_message(conn, chat_text)
-        speak = getattr(conn, "_cc_speak_now", None)
-        spoken = trigger.get("spokenResponse")
-        if spoken is None:
-            spoken = "Okay."
-        # Duplicate Portal answers and disconnected sessions stay silent.
-        if trigger.get("duplicateSpeech") or trigger.get("speak") is False:
-            spoken = spoken or ""
-        elif not spoken:
-            spoken = "Okay."
-        if spoken == checking_speech:
-            spoken = "" if acknowledgement_spoken else spoken
-        if spoken and callable(speak):
-            try:
-                speak(spoken)
-            except Exception:
-                pass
+        from core.handle.portal_speech_turn import speak_completed_trigger
+
+        await speak_completed_trigger(
+            conn,
+            chat_text,
+            trigger,
+            send_stt_message,
+            acknowledgement_spoken=acknowledgement_spoken,
+        )
         return
 
     # 首先进行意图分析，使用实际文本内容

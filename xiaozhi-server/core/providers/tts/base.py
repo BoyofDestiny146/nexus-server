@@ -11,6 +11,7 @@ from abc import ABC, abstractmethod
 from config.logger import setup_logging
 from core.utils.util import audio_to_data, audio_bytes_to_data
 from core.utils.tts import MarkdownCleaner
+from core.utils.tts_segment import is_short_complete_sentence, is_short_single_sentence
 from core.utils.output_counter import add_device_output
 from core.handle.reportHandle import enqueue_tts_report
 from core.handle.sendAudioHandle import sendAudioMessage
@@ -223,6 +224,23 @@ class TTSProviderBase(ABC):
             else:
                 sentence_id = str(uuid.uuid4().hex)
                 conn.sentence_id = sentence_id
+        # Short complete sentences, including those with a comma, stay one
+        # fragment. Longer one-shot text still splits on sentence punctuation.
+        if (
+            content_type == ContentType.TEXT
+            and content_detail
+            and is_short_single_sentence(content_detail)
+        ):
+            self.tts_text_queue.put(
+                TTSMessageDTO(
+                    sentence_id=sentence_id,
+                    sentence_type=SentenceType.MIDDLE,
+                    content_type=content_type,
+                    content_detail=content_detail,
+                    content_file=content_file,
+                )
+            )
+            return
         # 对于单句的文本，进行分段处理
         segments = re.split(r"([。！？!?；;.\n])", content_detail)
         for seg in segments:
@@ -357,6 +375,9 @@ class TTSProviderBase(ABC):
             if self.is_first_sentence
             else self.punctuations
         )
+        # Keep a short complete sentence together, including its comma.
+        if self.is_first_sentence and is_short_complete_sentence(current_text):
+            punctuations_to_use = self.punctuations
 
         for punct in punctuations_to_use:
             pos = current_text.rfind(punct)
