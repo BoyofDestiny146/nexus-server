@@ -91,7 +91,7 @@ test("Administration Portal Access and Organizations nav still works", () => {
 
 test("Nexus logo remains in the sidebar header", () => {
   const shell = readFileSync(join(here, "../components/AppShell.tsx"), "utf8");
-  assert.match(shell, /nexus-logo\.gif/);
+  assert.match(shell, /nexus-logo\.webp/);
   assert.match(shell, /alt="Nexus Beyond Conversation"/);
   assert.doesNotMatch(shell, /Local install/i);
   assert.doesNotMatch(shell, />\s*careconnect\s*</);

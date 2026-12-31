@@ -64,7 +64,7 @@ export default function LoginPage() {
       <div className="relative w-full max-w-md">
         <div className="mb-6">
           <Image
-            src="/nexus-logo.gif"
+            src="/nexus-logo.webp"
             alt="Nexus Beyond Conversation"
             width={1325}
             height={399}

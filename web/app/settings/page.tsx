@@ -12,7 +12,7 @@ function SettingsView() {
       <PageHeader
         kicker="System"
         title="Settings"
-        subtitle="careconnect runs entirely on the local server — local LLM, local TTS, local DB. Nothing leaves the network."
+        subtitle="Nexus supports local voice and data processing, with optional external AI services and authorized integrations according to system configuration."
       />
 
       <section className="px-8 md:px-12 py-8 grid grid-cols-1 md:grid-cols-2 gap-6 max-w-5xl">
@@ -44,10 +44,10 @@ function SettingsView() {
             <h2 className="display-3 text-slate-deep">About this install</h2>
           </div>
           <p className="text-[14px] text-slate-deep leading-relaxed max-w-3xl">
-            careconnect is the staff console for at-risk elderly client companions. Each W1-A Watcher connects to the local server via the XiaoZhi voice protocol; conversations are answered by a local LLM with a soothing caregiver persona and spoken back through Piper TTS. Everything in the client roster, every chat row, every risk assessment — all of it lives on this device.
+            Nexus is the administration platform for Virtual and Solid AI Agents, knowledge, device integration, conversation management and care workflows.
           </p>
           <dl className="mt-7 grid grid-cols-2 sm:grid-cols-3 gap-y-5 text-[13px]">
-            <Field label="Build" value="careconnect 0.2.0" />
+            <Field label="Build" value="Nexus" />
             <Field label="API" value="/api · FastAPI on :8080" />
             <Field label="Network" value="LAN · TLS internal" />
           </dl>
