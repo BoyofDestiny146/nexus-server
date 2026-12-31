@@ -75,6 +75,8 @@ test("Device Interaction form asks for keywords, description, and zone name", ()
   assert.doesNotMatch(client, /<select[^>]*aria-label="Zone name"/);
   assert.match(client, /Advanced JSON/);
   assert.match(client, /aria-label="Arguments JSON"/);
+  assert.match(client, /aria-label="Spoken response"/);
+  assert.match(client, /friendly display reply/);
   assert.match(client, /zoneName: form.showAdvanced \? undefined : form.zoneName.trim\(\)/);
   assert.doesNotMatch(client, /placeholder="One phrase per line" value=\{form.phrases\}/);
   assert.equal(zoneFromArguments({ v: 1, zone: "Weather Board" }), "Weather Board");
