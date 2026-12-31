@@ -984,6 +984,51 @@ class DeliveryAckProtocolTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sentence_end["speech_delivery_id"], first)
         self.assertEqual(sentence_end["text_message_id"], sentence_start["text_message_id"])
 
+    async def test_late_sentence_end_after_abort_omits_ended_delivery_ids(self):
+        from core.handle.abortHandle import handleAbortMessage
+
+        self.conn.clear_queues = lambda: None
+        await send_tts_message(self.conn, "start")
+        start = await send_tts_message(self.conn, "sentence_start", "Interrupted sentence.")
+        delivery_id = start["speech_delivery_id"]
+        text_id = start["text_message_id"]
+        await handleAbortMessage(self.conn)
+        self.conn.websocket.sent.clear()
+        await send_tts_message(
+            self.conn,
+            "sentence_end",
+            "Interrupted sentence.",
+            speech_delivery_id=delivery_id,
+            text_message_id=text_id,
+        )
+        sentence_end = [msg for msg in self.conn.json_messages() if msg.get("state") == "sentence_end"][-1]
+        self.assertNotIn("speech_delivery_id", sentence_end)
+        self.assertNotIn("text_message_id", sentence_end)
+        self.assertTrue(self.conn.cc_speech_deliveries[delivery_id]["stream_ended"])
+
+    async def test_last_marker_does_not_reuse_another_sentence_text_id(self):
+        await send_tts_message(self.conn, "start")
+        first = self.conn.cc_current_speech_delivery_id
+        last_start = await send_tts_message(
+            self.conn, "sentence_start", None, speech_delivery_id=first
+        )
+        self.assertNotIn("text_message_id", last_start)
+        begin_new_speech_turn(self.conn)
+        await send_tts_message(self.conn, "start")
+        newer = await send_tts_message(self.conn, "sentence_start", "Newer sentence.")
+        self.conn.websocket.sent.clear()
+        await send_tts_message(
+            self.conn,
+            "sentence_end",
+            None,
+            speech_delivery_id=first,
+            text_message_id=None,
+        )
+        sentence_end = [msg for msg in self.conn.json_messages() if msg.get("state") == "sentence_end"][-1]
+        self.assertEqual(sentence_end.get("speech_delivery_id"), first)
+        self.assertNotEqual(sentence_end.get("text_message_id"), newer["text_message_id"])
+        self.assertNotIn("text_message_id", sentence_end)
+
     async def test_timeout_map_stays_bounded_with_delivery_records(self):
         for _ in range(DELIVERY_ACK_MAX_RECORDS + 5):
             await send_tts_message(self.conn, "start")

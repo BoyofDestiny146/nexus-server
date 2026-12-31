@@ -464,6 +464,9 @@ def attach_tts_fields(
         delivery = unfinished_speech_delivery(conn)
     else:
         delivery = _delivery_by_id(conn, speech_delivery_id)
+        if delivery is not None and delivery.get("stream_ended"):
+            # Abort or stop already closed this stream. Do not attach late sentence ids.
+            return message
         if delivery is None:
             delivery = open_speech_delivery(conn)
         if delivery is None and state in {"sentence_start", "sentence_end"}:
@@ -492,7 +495,13 @@ def attach_tts_fields(
             message["text_message_id"] = text_id
         return message
     if state == "sentence_end":
-        text_id = text_message_id or reuse_open_sentence_text_id(conn, text)
+        if text_message_id:
+            text_id = text_message_id
+        elif speech_delivery_id:
+            # A pinned sentence with no text id must not inherit another open sentence.
+            text_id = None
+        else:
+            text_id = reuse_open_sentence_text_id(conn, text)
         if text_id:
             message["text_message_id"] = text_id
         if getattr(conn, "cc_open_sentence_text_id", None) == text_id:
