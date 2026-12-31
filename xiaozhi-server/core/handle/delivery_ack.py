@@ -428,12 +428,28 @@ def attach_stt_fields(conn: Any, message: dict[str, Any], text: str | None) -> d
     return message
 
 
+def _delivery_by_id(conn: Any, speech_delivery_id: str | None) -> dict[str, Any] | None:
+    if not speech_delivery_id:
+        return None
+    store = getattr(conn, "cc_speech_deliveries", None)
+    if not isinstance(store, dict):
+        return None
+    record = store.get(str(speech_delivery_id))
+    if not isinstance(record, dict):
+        return None
+    if record.get("session_id") != getattr(conn, "session_id", None):
+        return None
+    return record
+
+
 def attach_tts_fields(
     conn: Any,
     message: dict[str, Any],
     state: str,
     text: str | None = None,
     stream_end_reason: str | None = None,
+    speech_delivery_id: str | None = None,
+    text_message_id: str | None = None,
 ) -> dict[str, Any]:
     if not delivery_ack_negotiated(conn):
         return message
@@ -447,7 +463,9 @@ def attach_tts_fields(
         # that was actually transmitting, not a later turn.
         delivery = unfinished_speech_delivery(conn)
     else:
-        delivery = open_speech_delivery(conn)
+        delivery = _delivery_by_id(conn, speech_delivery_id)
+        if delivery is None:
+            delivery = open_speech_delivery(conn)
         if delivery is None and state in {"sentence_start", "sentence_end"}:
             unfinished = unfinished_speech_delivery(conn)
             current = current_speech_delivery(conn)
@@ -474,10 +492,11 @@ def attach_tts_fields(
             message["text_message_id"] = text_id
         return message
     if state == "sentence_end":
-        text_id = reuse_open_sentence_text_id(conn, text)
+        text_id = text_message_id or reuse_open_sentence_text_id(conn, text)
         if text_id:
             message["text_message_id"] = text_id
-        conn.cc_open_sentence_text_id = None
+        if getattr(conn, "cc_open_sentence_text_id", None) == text_id:
+            conn.cc_open_sentence_text_id = None
         return message
     if state == "stop":
         reason = stream_end_reason if stream_end_reason in STREAM_END_REASONS else None

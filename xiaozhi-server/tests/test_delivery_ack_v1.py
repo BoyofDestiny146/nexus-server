@@ -974,6 +974,15 @@ class DeliveryAckProtocolTest(unittest.IsolatedAsyncioTestCase):
         second = self.conn.cc_current_speech_delivery_id
         self.assertNotEqual(first, second)
         self.assertEqual(self.conn.cc_speech_deliveries[second]["audio_frame_count"], 0)
+        sentence_end = [
+            msg for msg in self.conn.json_messages() if msg.get("state") == "sentence_end"
+        ][-1]
+        sentence_start = [
+            msg for msg in self.conn.json_messages() if msg.get("state") == "sentence_start"
+        ][0]
+        self.assertEqual(sentence_start["speech_delivery_id"], first)
+        self.assertEqual(sentence_end["speech_delivery_id"], first)
+        self.assertEqual(sentence_end["text_message_id"], sentence_start["text_message_id"])
 
     async def test_timeout_map_stays_bounded_with_delivery_records(self):
         for _ in range(DELIVERY_ACK_MAX_RECORDS + 5):

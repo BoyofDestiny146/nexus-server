@@ -65,11 +65,23 @@ async def sendAudioMessage(conn, sentenceType, audios, text, speech_generation=N
         if unfinished is not None:
             tx_delivery_id = unfinished.get("speech_delivery_id")
 
-    await send_tts_message(conn, "sentence_start", text)
+    sentence_start = await send_tts_message(
+        conn, "sentence_start", text, speech_delivery_id=tx_delivery_id
+    )
+    tx_text_id = None
+    if isinstance(sentence_start, dict):
+        tx_delivery_id = sentence_start.get("speech_delivery_id") or tx_delivery_id
+        tx_text_id = sentence_start.get("text_message_id")
 
     await sendAudio(conn, audios, pre_buffer, speech_delivery_id=tx_delivery_id)
 
-    await send_tts_message(conn, "sentence_end", text)
+    await send_tts_message(
+        conn,
+        "sentence_end",
+        text,
+        speech_delivery_id=tx_delivery_id,
+        text_message_id=tx_text_id,
+    )
 
     if delivery_ack_negotiated(conn) and tx_delivery_id:
         from core.handle.delivery_ack import schedule_superseded_delivery_timeout
@@ -154,7 +166,14 @@ async def sendAudio(conn, audios, pre_buffer=True, speech_delivery_id=None):
         play_position += frame_duration
 
 
-async def send_tts_message(conn, state, text=None, stream_end_reason=None):
+async def send_tts_message(
+    conn,
+    state,
+    text=None,
+    stream_end_reason=None,
+    speech_delivery_id=None,
+    text_message_id=None,
+):
     """发送 TTS 状态消息"""
     from core.handle.delivery_ack import attach_tts_fields, delivery_ack_negotiated
 
@@ -196,10 +215,13 @@ async def send_tts_message(conn, state, text=None, stream_end_reason=None):
             state,
             text=checked_text,
             stream_end_reason=stream_end_reason,
+            speech_delivery_id=speech_delivery_id,
+            text_message_id=text_message_id,
         )
 
     # 发送消息到客户端
     await conn.websocket.send(json.dumps(message))
+    return message
 
 
 async def send_stt_message(conn, text):
