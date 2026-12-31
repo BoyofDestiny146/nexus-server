@@ -622,7 +622,16 @@ async def evaluate_utterance(
         base["reason"] = "cooldown"
         base["handled"] = True
         base["spokenResponse"] = trigger.get("spokenResponse") or "That command was just used."
-        return base
+        from .signage_spoken_response import apply_signage_spoken_response
+
+        return await apply_signage_spoken_response(
+            db,
+            base,
+            trigger=trigger,
+            utterance=utterance,
+            agent_id=agent_id,
+            device_mac=speaking_mac,
+        )
 
     if not execute:
         base["reason"] = "matched_not_executed"
@@ -727,6 +736,16 @@ async def evaluate_utterance(
                 )
         else:
             base["spokenResponse"] = trigger.get("spokenResponse") or "That command was just used."
+            from .signage_spoken_response import apply_signage_spoken_response
+
+            return await apply_signage_spoken_response(
+                db,
+                base,
+                trigger=trigger,
+                utterance=utterance,
+                agent_id=agent_id,
+                device_mac=speaking_mac,
+            )
         return base
 
     result = ran.get("device") or {
@@ -767,6 +786,18 @@ async def evaluate_utterance(
             base["speak"] = False
             base["reason"] = "disconnected"
     base["spokenResponse"] = spoken
+    if not isinstance(portal_request, dict):
+        from .signage_spoken_response import apply_signage_spoken_response
+
+        await apply_signage_spoken_response(
+            db,
+            base,
+            trigger=trigger,
+            utterance=utterance,
+            agent_id=agent_id,
+            device_mac=speaking_mac,
+            dry_run=dry_run,
+        )
     base["eventId"] = ran.get("eventId")
     base["actions"] = ran.get("actions") or []
     base["assessment"] = ran.get("assessment")

@@ -585,8 +585,9 @@ function LibraryView() {
               )}
             </>
           )}
-          {careLibrary && (
-            <input className="input" placeholder="Optional spoken response" value={form.spokenResponse} onChange={(e) => setForm({ ...form, spokenResponse: e.target.value })} />
+          <input className="input" placeholder={careLibrary ? "Optional spoken response" : "Optional spoken response. Leave blank for a friendly display reply. {content} {zone} {trigger} {question}"} value={form.spokenResponse} onChange={(e) => setForm({ ...form, spokenResponse: e.target.value })} aria-label="Spoken response" />
+          {!careLibrary && (
+            <p className="text-[12px] text-slate-muted">If this is blank, Nexus speaks a friendly reply from the matched trigger, intended display content, and command result. Command acceptance is not treated as confirmed display execution.</p>
           )}
           <label className="flex items-center gap-2 text-[13px]">
             <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
