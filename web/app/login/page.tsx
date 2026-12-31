@@ -51,16 +51,6 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen relative grid place-items-center px-4 paper-grid">
-      {/* Watermark — large soft serif behind the card */}
-      <div
-        aria-hidden
-        className="pointer-events-none select-none absolute inset-0 grid place-items-center overflow-hidden"
-      >
-        <div className="font-display tracking-display text-slate-line/50 text-[22vw] leading-none whitespace-nowrap -rotate-[1deg] -translate-y-2">
-          careconnect
-        </div>
-      </div>
-
       <div className="relative w-full max-w-md">
         <div className="mb-6">
           <Image
