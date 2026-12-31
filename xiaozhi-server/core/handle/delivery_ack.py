@@ -199,6 +199,17 @@ def _evict_if_needed(store: dict, limit: int) -> None:
         store.pop(oldest_key, None)
 
 
+def _evict_deliveries_if_needed(conn: Any) -> None:
+    store = getattr(conn, "cc_speech_deliveries", None)
+    if not isinstance(store, dict):
+        return
+    while len(store) > DELIVERY_ACK_MAX_RECORDS:
+        oldest_key = next(iter(store))
+        store.pop(oldest_key, None)
+        _cancel_timeout_locked(conn, str(oldest_key))
+    _prune_timeouts_locked(conn)
+
+
 def _current_generation(conn: Any) -> int | None:
     current = getattr(conn, "cc_speech_generation", None)
     if current is None:
@@ -217,10 +228,18 @@ def register_speech_delivery(conn: Any, generation: int | None = None) -> str | 
         _ensure_stores(conn)
         current_id = getattr(conn, "cc_current_speech_delivery_id", None)
         current = conn.cc_speech_deliveries.get(current_id) if current_id else None
+        generation_now = generation if generation is not None else _current_generation(conn)
+        current_generation = None if not isinstance(current, dict) else current.get("generation")
+        same_generation = (
+            generation_now is None
+            or current_generation is None
+            or int(current_generation) == int(generation_now)
+        )
         if (
             isinstance(current, dict)
             and current.get("stream_ended") is not True
             and current.get("session_id") == getattr(conn, "session_id", None)
+            and same_generation
         ):
             return str(current_id)
         delivery_id = _new_id()
@@ -246,7 +265,7 @@ def register_speech_delivery(conn: Any, generation: int | None = None) -> str | 
         conn.cc_speech_deliveries[delivery_id] = record
         conn.cc_current_speech_delivery_id = delivery_id
         conn.cc_open_sentence_text_id = None
-        _evict_if_needed(conn.cc_speech_deliveries, DELIVERY_ACK_MAX_RECORDS)
+        _evict_deliveries_if_needed(conn)
         _log(
             conn,
             f"delivery_ack generated speech_delivery_id={delivery_id} "
@@ -262,6 +281,16 @@ def current_speech_delivery(conn: Any) -> dict[str, Any] | None:
         return None
     record = store.get(delivery_id)
     return record if isinstance(record, dict) else None
+
+
+def open_speech_delivery(conn: Any) -> dict[str, Any] | None:
+    """Return the current delivery only while its TTS stream is still open."""
+    record = current_speech_delivery(conn)
+    if record is None or record.get("stream_ended"):
+        return None
+    if record.get("session_id") != getattr(conn, "session_id", None):
+        return None
+    return record
 
 
 def register_text_message(
@@ -319,14 +348,14 @@ def note_audio_frame_sent(conn: Any) -> None:
     if getattr(conn, "cc_count_delivery_frames", True) is False:
         return
     with _lock(conn):
-        record = current_speech_delivery(conn)
-        if record is None or record.get("stream_ended"):
+        record = open_speech_delivery(conn)
+        if record is None:
             return
         record["audio_frame_count"] = int(record.get("audio_frame_count") or 0) + 1
 
 
 def current_audio_frame_count(conn: Any) -> int:
-    record = current_speech_delivery(conn)
+    record = open_speech_delivery(conn)
     if record is None:
         return 0
     return int(record.get("audio_frame_count") or 0)
@@ -355,8 +384,15 @@ def attach_tts_fields(
         if delivery_id:
             message["speech_delivery_id"] = delivery_id
         return message
-    delivery = current_speech_delivery(conn)
-    delivery_id = None if delivery is None else delivery.get("speech_delivery_id")
+    delivery = open_speech_delivery(conn)
+    if delivery is None and state in {"sentence_start", "sentence_end"}:
+        # Reminder, wakeup, and other server speech may omit tts start.
+        register_speech_delivery(conn)
+        delivery = open_speech_delivery(conn)
+    if delivery is None:
+        # Idle stop/abort must not rewrite a finished delivery or invent ACK fields.
+        return message
+    delivery_id = delivery.get("speech_delivery_id")
     if delivery_id:
         message["speech_delivery_id"] = delivery_id
     if state == "sentence_start":
@@ -394,7 +430,7 @@ def mark_delivery_stream_ended(conn: Any, reason: str) -> None:
     timeout_s = DELIVERY_ACK_TIMEOUT_MIN_S
     delivery_id = None
     with _lock(conn):
-        record = current_speech_delivery(conn)
+        record = open_speech_delivery(conn)
         if record is None:
             return
         record["stream_ended"] = True
@@ -454,6 +490,7 @@ def _schedule_timeout(conn: Any, delivery_id: str, timeout_s: float) -> None:
     if not isinstance(timeouts, dict):
         conn.cc_delivery_ack_timeouts = {}
         timeouts = conn.cc_delivery_ack_timeouts
+    _prune_timeouts(conn)
     existing = timeouts.get(delivery_id)
     if existing is not None and not existing.done():
         return
@@ -464,6 +501,10 @@ def _schedule_timeout(conn: Any, delivery_id: str, timeout_s: float) -> None:
             mark_delivery_unknown_if_pending(conn, delivery_id, reason="timeout")
         except asyncio.CancelledError:
             return
+        finally:
+            current = getattr(conn, "cc_delivery_ack_timeouts", None)
+            if isinstance(current, dict) and current.get(delivery_id) is asyncio.current_task():
+                current.pop(delivery_id, None)
 
     timeouts[delivery_id] = loop.create_task(_expire())
 
@@ -773,6 +814,26 @@ def _cancel_timeout_locked(conn: Any, delivery_id: str) -> None:
     task = timeouts.pop(delivery_id, None)
     if task is not None and not task.done():
         task.cancel()
+
+
+def _prune_timeouts_locked(conn: Any) -> None:
+    timeouts = getattr(conn, "cc_delivery_ack_timeouts", None)
+    store = getattr(conn, "cc_speech_deliveries", None)
+    if not isinstance(timeouts, dict):
+        return
+    live_ids = set(store) if isinstance(store, dict) else set()
+    for delivery_id, task in list(timeouts.items()):
+        stale = delivery_id not in live_ids
+        done = task is None or task.done()
+        if stale or done:
+            if task is not None and not task.done():
+                task.cancel()
+            timeouts.pop(delivery_id, None)
+
+
+def _prune_timeouts(conn: Any) -> None:
+    with _lock(conn):
+        _prune_timeouts_locked(conn)
 
 
 def cleanup_delivery_ack(conn: Any, reason: str = "disconnect") -> None:

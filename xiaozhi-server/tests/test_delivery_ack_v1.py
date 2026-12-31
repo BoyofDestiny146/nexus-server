@@ -794,6 +794,100 @@ class DeliveryAckProtocolTest(unittest.IsolatedAsyncioTestCase):
         stop = [msg for msg in self.conn.json_messages() if msg.get("state") == "stop"][-1]
         self.assertEqual(stop["audio_frame_count"], 3)
 
+    async def test_server_speech_without_prior_start_registers_new_delivery(self):
+        await send_tts_message(self.conn, "start")
+        await send_tts_message(self.conn, "stop")
+        previous_id = self.conn.cc_current_speech_delivery_id
+        previous_reason = self.conn.cc_speech_deliveries[previous_id]["stream_end_reason"]
+        self.conn.cc_speech_session_id = self.conn.session_id
+        generation = self.conn.cc_speech_generation
+        self.conn.websocket.sent.clear()
+        await sendAudioMessage(
+            self.conn,
+            SentenceType.LAST,
+            [b"one", b"two"],
+            "Reminder sentence.",
+            speech_generation=generation,
+        )
+        messages = self.conn.json_messages()
+        start = [msg for msg in messages if msg.get("state") == "start"][-1]
+        sentence_start = [msg for msg in messages if msg.get("state") == "sentence_start"][-1]
+        stop = [msg for msg in messages if msg.get("state") == "stop"][-1]
+        self.assertNotEqual(start["speech_delivery_id"], previous_id)
+        self.assertEqual(sentence_start["speech_delivery_id"], start["speech_delivery_id"])
+        self.assertEqual(stop["speech_delivery_id"], start["speech_delivery_id"])
+        self.assertEqual(stop["audio_frame_count"], 2)
+        self.assertEqual(
+            self.conn.cc_speech_deliveries[previous_id]["stream_end_reason"],
+            previous_reason,
+        )
+
+    async def test_idle_abort_does_not_rewrite_finished_delivery(self):
+        from core.handle.abortHandle import handleAbortMessage
+
+        self.conn.clear_queues = lambda: None
+        await send_tts_message(self.conn, "start")
+        await sendAudio(self.conn, [b"a", b"b"], pre_buffer=False)
+        await send_tts_message(self.conn, "stop")
+        delivery_id = self.conn.cc_current_speech_delivery_id
+        record = self.conn.cc_speech_deliveries[delivery_id]
+        self.assertEqual(record["stream_end_reason"], "completed")
+        self.conn.websocket.sent.clear()
+        await handleAbortMessage(self.conn)
+        stop = [msg for msg in self.conn.json_messages() if msg.get("state") == "stop"][-1]
+        self.assertNotIn("speech_delivery_id", stop)
+        self.assertNotIn("stream_end_reason", stop)
+        self.assertNotIn("audio_frame_count", stop)
+        self.assertEqual(record["stream_end_reason"], "completed")
+        self.assertEqual(record["audio_frame_count"], 2)
+
+    async def test_new_generation_start_does_not_reuse_open_delivery(self):
+        await send_tts_message(self.conn, "start")
+        first = self.conn.cc_current_speech_delivery_id
+        first_generation = self.conn.cc_speech_deliveries[first]["generation"]
+        newer = begin_new_speech_turn(self.conn)
+        self.assertNotEqual(newer, first_generation)
+        await send_tts_message(self.conn, "start")
+        second = self.conn.cc_current_speech_delivery_id
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.conn.cc_speech_deliveries[first]["generation"], first_generation)
+        self.assertEqual(self.conn.cc_speech_deliveries[second]["generation"], newer)
+        delayed = handle_delivery_ack(
+            self.conn,
+            ack_payload(
+                self.conn,
+                "playback_started",
+                1,
+                speech_delivery_id=first,
+            ),
+        )
+        self.assertTrue(delayed["accepted"])
+        self.assertFalse(delayed["attached_to_current_generation"])
+
+    async def test_same_generation_duplicate_start_reuses_open_delivery(self):
+        await send_tts_message(self.conn, "start")
+        first = self.conn.cc_current_speech_delivery_id
+        await send_tts_message(self.conn, "start")
+        self.assertEqual(self.conn.cc_current_speech_delivery_id, first)
+
+    async def test_negotiated_stop_counts_notify_frames_sent_before_stop(self):
+        self.conn.config["enable_stop_tts_notify"] = True
+        await send_tts_message(self.conn, "start")
+        await sendAudio(self.conn, [b"a", b"b"], pre_buffer=False)
+        await send_tts_message(self.conn, "stop")
+        stop = [msg for msg in self.conn.json_messages() if msg.get("state") == "stop"][-1]
+        self.assertEqual(stop["audio_frame_count"], 3)
+        self.assertEqual(len(self.conn.binary_frames()), 3)
+
+    async def test_timeout_map_stays_bounded_with_delivery_records(self):
+        for _ in range(DELIVERY_ACK_MAX_RECORDS + 5):
+            await send_tts_message(self.conn, "start")
+            await send_tts_message(self.conn, "stop")
+        await asyncio.sleep(0.12)
+        timeouts = getattr(self.conn, "cc_delivery_ack_timeouts", {})
+        self.assertLessEqual(len(self.conn.cc_speech_deliveries), DELIVERY_ACK_MAX_RECORDS)
+        self.assertLessEqual(len(timeouts), DELIVERY_ACK_MAX_RECORDS)
+
 
 class DeliveryAckSourceGuards(unittest.TestCase):
     def test_portal_duplicate_suppression_still_uses_transmission_mark(self):

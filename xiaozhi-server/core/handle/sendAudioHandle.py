@@ -41,6 +41,13 @@ async def sendAudioMessage(conn, sentenceType, audios, text, speech_generation=N
     if not claim_owned_transmission(conn, speech_generation):
         return
 
+    from core.handle.delivery_ack import delivery_ack_negotiated, open_speech_delivery
+
+    # Reminder, internal, and wakeup speech can start without tts start.
+    # Negotiated ACK still needs a registered delivery before sentence audio.
+    if delivery_ack_negotiated(conn) and open_speech_delivery(conn) is None:
+        await send_tts_message(conn, "start")
+
     # 发送句子开始消息
     conn.logger.bind(tag=TAG).info(f"发送音频消息: {sentenceType}, {text}")
 
@@ -142,16 +149,8 @@ async def send_tts_message(conn, state, text=None, stream_end_reason=None):
     message = {"type": "tts", "state": state, "session_id": conn.session_id}
     if checked_text is not None:
         message["text"] = checked_text
-    if delivery_ack_negotiated(conn):
-        attach_tts_fields(
-            conn,
-            message,
-            state,
-            text=checked_text,
-            stream_end_reason=stream_end_reason,
-        )
-
-    # TTS播放结束
+    # TTS播放结束. Notify audio is transmitted before stop, so negotiated
+    # frame counts include those frames and stop fields are attached after.
     if state == "stop":
         # 播放提示音
         tts_notify = conn.config.get("enable_stop_tts_notify", False)
@@ -161,13 +160,23 @@ async def send_tts_message(conn, state, text=None, stream_end_reason=None):
             )
             audios, _ = conn.tts.audio_to_opus_data(stop_tts_notify_voice)
             previous_count = getattr(conn, "cc_count_delivery_frames", True)
-            conn.cc_count_delivery_frames = False
+            if not delivery_ack_negotiated(conn):
+                conn.cc_count_delivery_frames = False
             try:
                 await sendAudio(conn, audios)
             finally:
                 conn.cc_count_delivery_frames = previous_count
         # 清除服务端讲话状态
         conn.clearSpeakStatus()
+
+    if delivery_ack_negotiated(conn):
+        attach_tts_fields(
+            conn,
+            message,
+            state,
+            text=checked_text,
+            stream_end_reason=stream_end_reason,
+        )
 
     # 发送消息到客户端
     await conn.websocket.send(json.dumps(message))
