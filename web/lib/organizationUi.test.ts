@@ -104,6 +104,7 @@ test("login page has no CareConnect background watermark", () => {
   const login = readFileSync(join(here, "../app/login/page.tsx"), "utf8");
   assert.doesNotMatch(login, /22vw/);
   assert.doesNotMatch(login, /Watermark/);
+  assert.doesNotMatch(login, /local install · LAN only/i);
   assert.match(login, /nexus-logo\.webp/);
   assert.match(login, /careconnect\.token/);
 });

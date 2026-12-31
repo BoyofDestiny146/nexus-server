@@ -118,10 +118,6 @@ export default function LoginPage() {
             </button>
           </form>
         </div>
-
-        <p className="mt-6 text-center text-[11px] uppercase tracking-[0.16em] text-slate-muted">
-          careconnect — local install · LAN only
-        </p>
       </div>
     </div>
   );
