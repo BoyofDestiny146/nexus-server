@@ -102,6 +102,9 @@ async def sendAudio(conn, audios, pre_buffer=True):
             await conn.websocket.send(
                 _frame_audio_for_conn(conn, audios[i], i * frame_duration)
             )
+            from core.handle.delivery_ack import note_audio_frame_sent
+
+            note_audio_frame_sent(conn)
         remaining_audios = audios[pre_buffer_frames:]
     else:
         remaining_audios = audios
@@ -124,15 +127,29 @@ async def sendAudio(conn, audios, pre_buffer=True):
         await conn.websocket.send(
             _frame_audio_for_conn(conn, opus_packet, play_position)
         )
+        from core.handle.delivery_ack import note_audio_frame_sent
+
+        note_audio_frame_sent(conn)
 
         play_position += frame_duration
 
 
-async def send_tts_message(conn, state, text=None):
+async def send_tts_message(conn, state, text=None, stream_end_reason=None):
     """发送 TTS 状态消息"""
+    from core.handle.delivery_ack import attach_tts_fields, delivery_ack_negotiated
+
+    checked_text = textUtils.check_emoji(text) if text is not None else None
     message = {"type": "tts", "state": state, "session_id": conn.session_id}
-    if text is not None:
-        message["text"] = textUtils.check_emoji(text)
+    if checked_text is not None:
+        message["text"] = checked_text
+    if delivery_ack_negotiated(conn):
+        attach_tts_fields(
+            conn,
+            message,
+            state,
+            text=checked_text,
+            stream_end_reason=stream_end_reason,
+        )
 
     # TTS播放结束
     if state == "stop":
@@ -143,7 +160,12 @@ async def send_tts_message(conn, state, text=None):
                 "stop_tts_notify_voice", "config/assets/tts_notify.mp3"
             )
             audios, _ = conn.tts.audio_to_opus_data(stop_tts_notify_voice)
-            await sendAudio(conn, audios)
+            previous_count = getattr(conn, "cc_count_delivery_frames", True)
+            conn.cc_count_delivery_frames = False
+            try:
+                await sendAudio(conn, audios)
+            finally:
+                conn.cc_count_delivery_frames = previous_count
         # 清除服务端讲话状态
         conn.clearSpeakStatus()
 
@@ -175,9 +197,11 @@ async def send_stt_message(conn, text):
         # 如果不是JSON格式，直接使用原始文本
         display_text = text
     stt_text = textUtils.get_string_no_punctuation_or_emoji(display_text)
-    await conn.websocket.send(
-        json.dumps({"type": "stt", "text": stt_text, "session_id": conn.session_id})
-    )
+    stt_message = {"type": "stt", "text": stt_text, "session_id": conn.session_id}
+    from core.handle.delivery_ack import attach_stt_fields
+
+    attach_stt_fields(conn, stt_message, stt_text)
+    await conn.websocket.send(json.dumps(stt_message))
     conn.client_is_speaking = True
     await send_tts_message(conn, "start")
 

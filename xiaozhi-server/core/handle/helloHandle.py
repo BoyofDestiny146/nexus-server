@@ -60,7 +60,19 @@ async def handleHelloMessage(conn, msg_json):
                 asyncio.create_task(send_mcp_initialize_message(conn))
                 asyncio.create_task(send_mcp_tools_list_request(conn))
 
-    await conn.websocket.send(json.dumps(conn.welcome_msg))
+    from core.handle.delivery_ack import (
+        negotiate_delivery_ack,
+        server_hello_ack_features,
+    )
+
+    negotiated = negotiate_delivery_ack(conn, features if isinstance(features, dict) else None)
+    hello = dict(conn.welcome_msg or {})
+    audio_params_out = hello.get("audio_params")
+    if isinstance(audio_params_out, dict):
+        hello["audio_params"] = dict(audio_params_out)
+    if negotiated:
+        hello["features"] = server_hello_ack_features()
+    await conn.websocket.send(json.dumps(hello))
     asyncio.create_task(_cc_push_saved_power_settings(conn))
 
 

@@ -178,6 +178,16 @@ class ConnectionHandler:
         self.cc_intent_reply_pending = False
         self.cc_intent_reply_generation = None
         self.cc_speech_state_lock = None
+        self.cc_delivery_ack_negotiated = False
+        self.cc_delivery_ack_requested = False
+        self.playback_ack_supported = False
+        self.cc_delivery_ack_lock = None
+        self.cc_speech_deliveries = {}
+        self.cc_text_messages = {}
+        self.cc_delivery_ack_timeouts = {}
+        self.cc_current_speech_delivery_id = None
+        self.cc_open_sentence_text_id = None
+        self.cc_count_delivery_frames = True
 
         def _cc_mark_portal_speech(request_id: str, session_id: str | None = None) -> None:
             try:
@@ -280,7 +290,7 @@ class ConnectionHandler:
             # while the Watcher was in standby (it can't be woken remotely).
             self.cc_reminder_task = asyncio.create_task(self._cc_reminder_loop())
 
-            self.welcome_msg = self.config["xiaozhi"]
+            self.welcome_msg = copy.deepcopy(self.config["xiaozhi"])
             self.welcome_msg["session_id"] = self.session_id
 
             # 获取差异化配置
@@ -1363,6 +1373,7 @@ class ConnectionHandler:
                             # Owned transmission only is not enough to retry:
                             # partial send or uncertain playback also must not retry.
                             # Firmware does not confirm playback.
+                            # Missing firmware acknowledgement is unknown, not heard.
                             _cc_rem.mark_fired(agent_id, reminder_id)
                         else:
                             _cc_rem.release_reminder_claim(agent_id, reminder_id)
@@ -2124,6 +2135,15 @@ class ConnectionHandler:
                 except asyncio.CancelledError:
                     pass
                 self.timeout_task = None
+
+            try:
+                from core.handle.delivery_ack import cleanup_delivery_ack
+
+                cleanup_delivery_ack(self, reason="disconnect")
+            except Exception as ack_cleanup_error:
+                self.logger.bind(tag=TAG).error(
+                    f"清理delivery_ack记录时出错: {ack_cleanup_error}"
+                )
 
             mcp_client = getattr(self, "mcp_client", None)
             if mcp_client is not None and hasattr(mcp_client, "reject_pending_calls"):

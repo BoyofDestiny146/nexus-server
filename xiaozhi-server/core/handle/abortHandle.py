@@ -11,8 +11,11 @@ async def handleAbortMessage(conn):
     cancel_speech_turn(conn)
     conn.clear_queues()
     # 打断客户端说话状态
-    await conn.websocket.send(
-        json.dumps({"type": "tts", "state": "stop", "session_id": conn.session_id})
-    )
+    message = {"type": "tts", "state": "stop", "session_id": conn.session_id}
+    from core.handle.delivery_ack import attach_tts_fields, delivery_ack_negotiated
+
+    if delivery_ack_negotiated(conn):
+        attach_tts_fields(conn, message, "stop", stream_end_reason="cancelled")
+    await conn.websocket.send(json.dumps(message))
     conn.clearSpeakStatus()
     conn.logger.bind(tag=TAG).info("Abort message received-end")

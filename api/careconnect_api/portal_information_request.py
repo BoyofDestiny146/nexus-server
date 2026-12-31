@@ -807,7 +807,8 @@ async def replay_or_suppress_duplicate(
         return {"duplicateSpeech": True, "message": "", "speak": False, "reason": "session_mismatch"}
     stored = (row.spoken_text or "").strip()
     if row.speech_delivered:
-        # Transmission mark only. Firmware does not confirm physical playback.
+        # Transmission mark only. Missing firmware acknowledgement is unknown,
+        # not successful playback, and not permission to speak the answer again.
         return {
             "duplicateSpeech": True,
             "message": "",

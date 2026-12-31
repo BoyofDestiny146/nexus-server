@@ -292,6 +292,7 @@ class TTSProviderBase(ABC):
                 self._active_speech_generation = speech_generation
                 self._stream_speech_generation = speech_generation
                 mark_speech_dequeued(self.conn, speech_generation)
+                # Dequeue is transmission bookkeeping, not firmware acknowledgement.
                 if message.sentence_type == SentenceType.FIRST:
                     from core.handle.portal_speech_turn import tts_first_may_clear_abort
 

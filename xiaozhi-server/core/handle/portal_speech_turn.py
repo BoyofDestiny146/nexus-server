@@ -3,6 +3,8 @@
 The device protocol supports one continuous TTS session: tts start, one or more
 sentence segments, then tts stop. Firmware does not send a playback
 acknowledgement. Successful transmission is not confirmed speaker playback.
+When Delivery Acknowledgement V1 is negotiated, firmware events are recorded
+separately from transmission and are not verified physical speaker output.
 
 Conversation ownership uses the generation created by begin_new_speech_turn.
 That originating generation is immutable for the turn. Shared client_abort is a
@@ -522,6 +524,8 @@ def begin_new_speech_turn(conn: Any, user_turn: bool = True) -> int:
     conn.cc_intent_reply_generation = None
     if getattr(conn, "cc_portal_pending", False) or getattr(conn, "cc_open_speech", False):
         clear_portal_turn(conn)
+    # Delayed firmware events stay bound to the prior speech_delivery_id.
+    # They must not attach to this newer generation.
     return generation
 
 
@@ -537,6 +541,8 @@ def cancel_speech_turn(conn: Any) -> None:
     conn.cc_intent_reply_pending = False
     conn.cc_intent_reply_generation = None
     clear_portal_turn(conn)
+    # Cancellation does not invent a firmware playback result. Missing ACK
+    # remains unknown and is not replay permission.
 
 
 def speech_turn_cancelled(conn: Any, generation: int | None = None) -> bool:
