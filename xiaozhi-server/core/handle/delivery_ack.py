@@ -290,6 +290,24 @@ def open_speech_delivery(conn: Any) -> dict[str, Any] | None:
         return None
     if record.get("session_id") != getattr(conn, "session_id", None):
         return None
+    current_generation = _current_generation(conn)
+    record_generation = record.get("generation")
+    if (
+        current_generation is not None
+        and record_generation is not None
+        and int(current_generation) != int(record_generation)
+    ):
+        return None
+    return record
+
+
+def unfinished_speech_delivery(conn: Any) -> dict[str, Any] | None:
+    """Return the current unfinished delivery, including after abort bumps generation."""
+    record = current_speech_delivery(conn)
+    if record is None or record.get("stream_ended"):
+        return None
+    if record.get("session_id") != getattr(conn, "session_id", None):
+        return None
     return record
 
 
@@ -355,7 +373,7 @@ def note_audio_frame_sent(conn: Any) -> None:
 
 
 def current_audio_frame_count(conn: Any) -> int:
-    record = open_speech_delivery(conn)
+    record = unfinished_speech_delivery(conn)
     if record is None:
         return 0
     return int(record.get("audio_frame_count") or 0)
@@ -384,11 +402,21 @@ def attach_tts_fields(
         if delivery_id:
             message["speech_delivery_id"] = delivery_id
         return message
-    delivery = open_speech_delivery(conn)
-    if delivery is None and state in {"sentence_start", "sentence_end"}:
-        # Reminder, wakeup, and other server speech may omit tts start.
-        register_speech_delivery(conn)
+    if state == "stop":
+        # Abort increments generation before stop. Close the unfinished delivery
+        # that was actually transmitting, not a later turn.
+        delivery = unfinished_speech_delivery(conn)
+    else:
         delivery = open_speech_delivery(conn)
+        if delivery is None and state in {"sentence_start", "sentence_end"}:
+            current = current_speech_delivery(conn)
+            if current is None:
+                # Reminder, wakeup, and other server speech may omit tts start.
+                register_speech_delivery(conn)
+                delivery = open_speech_delivery(conn)
+            else:
+                # Abort or stop already ended the stream. Do not reopen it.
+                return message
     if delivery is None:
         # Idle stop/abort must not rewrite a finished delivery or invent ACK fields.
         return message
@@ -430,7 +458,7 @@ def mark_delivery_stream_ended(conn: Any, reason: str) -> None:
     timeout_s = DELIVERY_ACK_TIMEOUT_MIN_S
     delivery_id = None
     with _lock(conn):
-        record = open_speech_delivery(conn)
+        record = unfinished_speech_delivery(conn)
         if record is None:
             return
         record["stream_ended"] = True
