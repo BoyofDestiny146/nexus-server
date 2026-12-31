@@ -98,6 +98,11 @@ async def handleTextMessage(conn, message):
                     conn.logger.bind(tag=TAG).warning(
                         f"device_settings ack persist failed: {exc}"
                     )
+        elif msg_json["type"] == "delivery_ack":
+            conn.logger.bind(tag=TAG).info("收到delivery_ack消息")
+            from core.handle.delivery_ack import handle_delivery_ack
+
+            handle_delivery_ack(conn, msg_json)
         elif msg_json["type"] == "mcp":
             conn.logger.bind(tag=TAG).info(f"收到mcp消息：{message[:100]}")
             if "payload" in msg_json:
