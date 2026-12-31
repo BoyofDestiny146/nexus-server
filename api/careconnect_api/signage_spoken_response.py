@@ -18,6 +18,7 @@ from .command_trigger_match import _trigger_is_display
 from .device_personality import client_personality_id, effective_device_personality_id
 from .models import AiAgent, AiDevice, CcAgentPersonality
 from .revel_nexus import normalize_mac
+from .trigger_command_payload import STATUS_COMMANDS
 from .trigger_zones import zone_from_arguments
 
 MAX_SPOKEN = 240
@@ -45,6 +46,9 @@ _TONE_BY_ID = {
 def is_signage_trigger(trigger: dict[str, Any] | None) -> bool:
     if not isinstance(trigger, dict):
         return False
+    command = str(trigger.get("commandName") or "").strip()
+    if command in STATUS_COMMANDS:
+        return False
     return bool(_trigger_is_display(trigger))
 
 
@@ -68,8 +72,11 @@ _CONFIRMED_DISPLAY_MARKERS = (
     "appeared on the display",
     "appeared on the screen",
 )
-_SHOWING_NOW = re.compile(r"\bshowing\b.+\bnow\b")
-_ON_DISPLAY = re.compile(r"\bon the (display|screen)\b")
+_SHOWING_NOW = re.compile(r"\b(showing|shown)\b.+\bnow\b")
+_NOW_ON_DISPLAY = re.compile(r"\bnow on (the )?(display|screen)\b")
+_ON_DISPLAY = re.compile(r"\bon (the )?(display|screen)\b")
+_DISPLAYED = re.compile(r"\b(is|has been|was|now) displayed\b|\bdisplayed now\b")
+_APPEARED = re.compile(r"\b(appeared|has appeared|have appeared)\b")
 
 
 def display_content(trigger: dict[str, Any] | None, arguments: dict[str, Any] | None = None) -> str:
@@ -109,10 +116,14 @@ def claims_confirmed_display(text: str) -> bool:
     blob = " ".join(str(text or "").casefold().split())
     if any(marker in blob for marker in _CONFIRMED_DISPLAY_MARKERS):
         return True
-    if _SHOWING_NOW.search(blob):
+    if _SHOWING_NOW.search(blob) or _NOW_ON_DISPLAY.search(blob):
+        return True
+    if _DISPLAYED.search(blob) or _APPEARED.search(blob):
         return True
     # "on the display" claims appearance unless the phrase is only a dry-run "would".
     if _ON_DISPLAY.search(blob) and "would" not in blob:
+        return True
+    if "currently showing" in blob or "is showing" in blob:
         return True
     return False
 
@@ -175,10 +186,16 @@ def _values(
 
 def _outcome(result: dict[str, Any] | None, *, dry_run: bool, reason: str | None) -> str:
     payload = result if isinstance(result, dict) else {}
-    if dry_run or payload.get("dryRun") or str(reason or "") in {"dry_run", "matched_not_executed"}:
+    reason_text = str(reason or payload.get("reason") or "")
+    if reason_text in {"cooldown", "duplicate"}:
+        return reason_text
+    # Live commands blocked by configuration still set dryRun. That is a failure, not a rehearsal.
+    if reason_text in {"execute_not_enabled", "not_configured"}:
+        return "failed"
+    if dry_run or reason_text in {"dry_run", "matched_not_executed"}:
         return "dry_run"
-    if str(reason or "") in {"cooldown", "duplicate"}:
-        return str(reason)
+    if payload.get("dryRun") and reason_text in {"", "dry_run"}:
+        return "dry_run"
     player = payload.get("playerExecuted")
     accepted = bool(payload.get("apiAccepted"))
     if player is True:

@@ -17,6 +17,7 @@ from careconnect_api.signage_spoken_response import (
     build_signage_spoken_response,
     claims_confirmed_display,
     display_content,
+    is_signage_trigger,
     personality_tone,
 )
 
@@ -145,7 +146,12 @@ def test_templates_distinguish_acceptance_from_confirmed_display():
     failed = build_signage_spoken_response(
         utterance="what's the weather outside?",
         trigger=trigger,
-        result={"apiAccepted": False, "playerExecuted": False, "reason": "execute_not_enabled"},
+        result={
+            "apiAccepted": False,
+            "playerExecuted": False,
+            "reason": "execute_not_enabled",
+            "dryRun": True,
+        },
         tone="care",
         configured="The weather is on the display now.",
     )
@@ -156,6 +162,7 @@ def test_templates_distinguish_acceptance_from_confirmed_display():
     assert "on the display now" in confirmed.casefold()
     assert "couldn't" in failed.casefold() or "could not" in failed.casefold()
     assert "on the display now" not in failed.casefold()
+    assert "would show" not in failed.casefold()
     assert display_content(trigger) == "Weather"
     assert personality_tone("sys_care_resilient_mentor", "care") == "care"
     assert personality_tone("sys_witty_tech_sidekick", "system") == "playful"
@@ -177,8 +184,13 @@ def test_configured_template_expands_without_llm():
     assert spoken == "Here's Trivia for you."
     assert claims_confirmed_display("Showing Weather now.") is True
     assert claims_confirmed_display("The weather is on the display now.") is True
+    assert claims_confirmed_display("Weather shown now.") is True
+    assert claims_confirmed_display("Weather is now on screen.") is True
     assert claims_confirmed_display("Here's Trivia for you.") is False
     assert claims_confirmed_display("Of course! I've sent your calendar to the display.") is False
+    assert is_signage_trigger({"commandName": "nexus_show_zone", "libraryType": "device_interaction"}) is True
+    assert is_signage_trigger({"commandName": "revel_get_status", "libraryType": "device_interaction"}) is False
+    assert is_signage_trigger({"commandName": "revel_get_screenshot", "libraryType": "device_interaction"}) is False
 
 
 def test_configured_confirmation_is_blocked_for_unconfirmed_outcomes():
@@ -219,7 +231,36 @@ def test_configured_confirmation_is_blocked_for_unconfirmed_outcomes():
         configured=configured,
         tone="care",
     )
+    shown_now = build_signage_spoken_response(
+        utterance="what's the weather",
+        trigger=trigger,
+        result=_accepted_unconfirmed("Weather"),
+        configured="Weather shown now.",
+        tone="care",
+    )
+    now_on_screen = build_signage_spoken_response(
+        utterance="what's the weather",
+        trigger=trigger,
+        result=_accepted_unconfirmed("Weather"),
+        configured="Weather is now on screen.",
+        tone="care",
+    )
+    blocked = build_signage_spoken_response(
+        utterance="what's the weather",
+        trigger=trigger,
+        result={
+            "apiAccepted": False,
+            "playerExecuted": False,
+            "reason": "execute_not_enabled",
+            "dryRun": True,
+        },
+        tone="care",
+    )
     assert accepted == "Of course! I've sent the weather to the display."
+    assert shown_now == "Of course! I've sent the weather to the display."
+    assert now_on_screen == "Of course! I've sent the weather to the display."
+    assert "would show" not in blocked.casefold()
+    assert "couldn't" in blocked.casefold() or "could not" in blocked.casefold()
     assert "showing weather now" not in dry.casefold()
     assert dry == "This would show the weather on the display."
     assert "showing weather now" not in duplicate.casefold()
