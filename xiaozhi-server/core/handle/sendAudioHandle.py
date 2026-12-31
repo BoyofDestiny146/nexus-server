@@ -59,7 +59,14 @@ async def sendAudioMessage(conn, sentenceType, audios, text, speech_generation=N
 
     await send_tts_message(conn, "sentence_start", text)
 
-    await sendAudio(conn, audios, pre_buffer)
+    tx_delivery_id = None
+    if delivery_ack_negotiated(conn):
+        from core.handle.delivery_ack import unfinished_speech_delivery
+
+        unfinished = unfinished_speech_delivery(conn)
+        if unfinished is not None:
+            tx_delivery_id = unfinished.get("speech_delivery_id")
+    await sendAudio(conn, audios, pre_buffer, speech_delivery_id=tx_delivery_id)
 
     await send_tts_message(conn, "sentence_end", text)
 
@@ -94,7 +101,7 @@ def _frame_audio_for_conn(conn, opus_packet, timestamp_ms):
     return opus_packet
 
 
-async def sendAudio(conn, audios, pre_buffer=True):
+async def sendAudio(conn, audios, pre_buffer=True, speech_delivery_id=None):
     if audios is None or len(audios) == 0:
         return
     # 流控参数优化
@@ -111,7 +118,7 @@ async def sendAudio(conn, audios, pre_buffer=True):
             )
             from core.handle.delivery_ack import note_audio_frame_sent
 
-            note_audio_frame_sent(conn)
+            note_audio_frame_sent(conn, speech_delivery_id)
         remaining_audios = audios[pre_buffer_frames:]
     else:
         remaining_audios = audios
@@ -136,7 +143,7 @@ async def sendAudio(conn, audios, pre_buffer=True):
         )
         from core.handle.delivery_ack import note_audio_frame_sent
 
-        note_audio_frame_sent(conn)
+        note_audio_frame_sent(conn, speech_delivery_id)
 
         play_position += frame_duration
 
@@ -162,8 +169,15 @@ async def send_tts_message(conn, state, text=None, stream_end_reason=None):
             previous_count = getattr(conn, "cc_count_delivery_frames", True)
             if not delivery_ack_negotiated(conn):
                 conn.cc_count_delivery_frames = False
+            notify_delivery_id = None
+            if delivery_ack_negotiated(conn):
+                from core.handle.delivery_ack import unfinished_speech_delivery
+
+                unfinished = unfinished_speech_delivery(conn)
+                if unfinished is not None:
+                    notify_delivery_id = unfinished.get("speech_delivery_id")
             try:
-                await sendAudio(conn, audios)
+                await sendAudio(conn, audios, speech_delivery_id=notify_delivery_id)
             finally:
                 conn.cc_count_delivery_frames = previous_count
         # 清除服务端讲话状态

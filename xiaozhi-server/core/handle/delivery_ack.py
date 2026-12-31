@@ -242,6 +242,22 @@ def register_speech_delivery(conn: Any, generation: int | None = None) -> str | 
             and same_generation
         ):
             return str(current_id)
+        superseded_id = None
+        superseded_frames = 0
+        if (
+            isinstance(current, dict)
+            and current.get("stream_ended") is not True
+            and current.get("session_id") == getattr(conn, "session_id", None)
+            and not same_generation
+        ):
+            # A newer generation must not inherit this stream. Keep the old
+            # record for delayed acknowledgements and bound a missing ACK.
+            current["transmitted_at"] = time.monotonic()
+            if current.get("ack_state") not in _ACK_TERMINAL_STATES:
+                if current.get("ack_state") == ACK_GENERATED:
+                    current["ack_state"] = ACK_TRANSMITTED
+            superseded_id = str(current_id)
+            superseded_frames = int(current.get("audio_frame_count") or 0)
         delivery_id = _new_id()
         record = {
             "speech_delivery_id": delivery_id,
@@ -271,7 +287,14 @@ def register_speech_delivery(conn: Any, generation: int | None = None) -> str | 
             f"delivery_ack generated speech_delivery_id={delivery_id} "
             f"generation={record['generation']}",
         )
-        return delivery_id
+    if superseded_id:
+        _schedule_timeout(conn, superseded_id, _timeout_seconds(conn, superseded_frames))
+        _log(
+            conn,
+            f"delivery_ack superseded speech_delivery_id={superseded_id} "
+            "missing acknowledgement is not successful playback and is not replay permission",
+        )
+    return delivery_id
 
 
 def current_speech_delivery(conn: Any) -> dict[str, Any] | None:
@@ -360,14 +383,24 @@ def reuse_open_sentence_text_id(conn: Any, text: str | None) -> str | None:
     return str(open_id)
 
 
-def note_audio_frame_sent(conn: Any) -> None:
+def note_audio_frame_sent(conn: Any, speech_delivery_id: str | None = None) -> None:
     if not delivery_ack_negotiated(conn):
         return
     if getattr(conn, "cc_count_delivery_frames", True) is False:
         return
     with _lock(conn):
-        record = open_speech_delivery(conn)
-        if record is None:
+        record = None
+        if speech_delivery_id:
+            store = getattr(conn, "cc_speech_deliveries", None)
+            if isinstance(store, dict):
+                candidate = store.get(str(speech_delivery_id))
+                if isinstance(candidate, dict):
+                    record = candidate
+        else:
+            record = unfinished_speech_delivery(conn)
+        if record is None or record.get("stream_ended"):
+            return
+        if record.get("session_id") != getattr(conn, "session_id", None):
             return
         record["audio_frame_count"] = int(record.get("audio_frame_count") or 0) + 1
 
@@ -409,8 +442,12 @@ def attach_tts_fields(
     else:
         delivery = open_speech_delivery(conn)
         if delivery is None and state in {"sentence_start", "sentence_end"}:
+            unfinished = unfinished_speech_delivery(conn)
             current = current_speech_delivery(conn)
-            if current is None:
+            if unfinished is not None:
+                # Generation changed, but this stream is still unfinished.
+                delivery = unfinished
+            elif current is None:
                 # Reminder, wakeup, and other server speech may omit tts start.
                 register_speech_delivery(conn)
                 delivery = open_speech_delivery(conn)
@@ -476,17 +513,7 @@ def mark_delivery_stream_ended(conn: Any, reason: str) -> None:
                 _advance_ack_state(record, ACK_COMPLETE_AUDIO_RECEIVED)
         delivery_id = record.get("speech_delivery_id")
         frames = int(record.get("audio_frame_count") or 0)
-        override = getattr(conn, "cc_delivery_ack_timeout_s", None)
-        if override is not None:
-            timeout_s = max(0.01, float(override))
-        else:
-            timeout_s = min(
-                DELIVERY_ACK_TIMEOUT_MAX_S,
-                max(
-                    DELIVERY_ACK_TIMEOUT_MIN_S,
-                    frames * DELIVERY_ACK_FRAME_DURATION_S + DELIVERY_ACK_TIMEOUT_MARGIN_S,
-                ),
-            )
+        timeout_s = _timeout_seconds(conn, frames)
         _log(
             conn,
             f"delivery_ack transmitted speech_delivery_id={delivery_id} "
@@ -495,6 +522,19 @@ def mark_delivery_stream_ended(conn: Any, reason: str) -> None:
         )
     if delivery_id:
         _schedule_timeout(conn, str(delivery_id), timeout_s)
+
+
+def _timeout_seconds(conn: Any, frames: int) -> float:
+    override = getattr(conn, "cc_delivery_ack_timeout_s", None)
+    if override is not None:
+        return max(0.01, float(override))
+    return min(
+        DELIVERY_ACK_TIMEOUT_MAX_S,
+        max(
+            DELIVERY_ACK_TIMEOUT_MIN_S,
+            frames * DELIVERY_ACK_FRAME_DURATION_S + DELIVERY_ACK_TIMEOUT_MARGIN_S,
+        ),
+    )
 
 
 def _schedule_timeout(conn: Any, delivery_id: str, timeout_s: float) -> None:

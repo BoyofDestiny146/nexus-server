@@ -917,6 +917,38 @@ class DeliveryAckProtocolTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stop["speech_delivery_id"], start["speech_delivery_id"])
         self.assertEqual(self.conn.cc_speech_deliveries[first]["generation"] + 1, newer)
 
+    async def test_generation_change_keeps_in_flight_frame_count_on_original_delivery(self):
+        await send_tts_message(self.conn, "start")
+        first = self.conn.cc_current_speech_delivery_id
+        await sendAudio(self.conn, [b"a"], pre_buffer=False, speech_delivery_id=first)
+        begin_new_speech_turn(self.conn)
+        await sendAudio(self.conn, [b"b", b"c"], pre_buffer=False, speech_delivery_id=first)
+        self.assertEqual(self.conn.cc_speech_deliveries[first]["audio_frame_count"], 3)
+
+    async def test_superseded_sentence_keeps_original_acknowledgement_ids(self):
+        await send_tts_message(self.conn, "start")
+        await send_tts_message(self.conn, "sentence_start", "Open sentence.")
+        first = self.conn.cc_current_speech_delivery_id
+        text_id = self.conn.cc_open_sentence_text_id
+        begin_new_speech_turn(self.conn)
+        self.conn.websocket.sent.clear()
+        await send_tts_message(self.conn, "sentence_end", "Open sentence.")
+        sentence_end = [msg for msg in self.conn.json_messages() if msg.get("state") == "sentence_end"][-1]
+        self.assertEqual(sentence_end["speech_delivery_id"], first)
+        self.assertEqual(sentence_end["text_message_id"], text_id)
+        self.assertIsNone(self.conn.cc_open_sentence_text_id)
+
+    async def test_superseded_delivery_times_out_as_unknown_without_replay(self):
+        await send_tts_message(self.conn, "start")
+        first = self.conn.cc_current_speech_delivery_id
+        begin_new_speech_turn(self.conn)
+        await send_tts_message(self.conn, "start")
+        second = self.conn.cc_current_speech_delivery_id
+        self.assertNotEqual(first, second)
+        await asyncio.sleep(0.12)
+        self.assertEqual(firmware_ack_state(self.conn, first), ACK_UNKNOWN)
+        self.assertNotEqual(firmware_ack_state(self.conn, second), ACK_FIRMWARE_OUTPUT_DRAINED)
+
     async def test_timeout_map_stays_bounded_with_delivery_records(self):
         for _ in range(DELIVERY_ACK_MAX_RECORDS + 5):
             await send_tts_message(self.conn, "start")
