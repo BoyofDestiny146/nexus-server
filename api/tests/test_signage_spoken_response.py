@@ -15,6 +15,7 @@ from careconnect_api.conversation_triggers import evaluate_conversation_turn
 from careconnect_api.models import AiAgent, AiDevice, CcVirtualAgentBinding, SysUser
 from careconnect_api.signage_spoken_response import (
     build_signage_spoken_response,
+    claims_confirmed_display,
     display_content,
     personality_tone,
 )
@@ -148,8 +149,9 @@ def test_templates_distinguish_acceptance_from_confirmed_display():
         tone="care",
         configured="The weather is on the display now.",
     )
-    assert "Weather" in accepted
-    assert "can't confirm" in accepted.casefold() or "unconfirmed" in accepted.casefold()
+    assert accepted == "Of course! I've sent the weather to the display."
+    assert "can't confirm" not in accepted.casefold()
+    assert "unconfirmed" not in accepted.casefold()
     assert "on the display now" not in accepted.casefold()
     assert "on the display now" in confirmed.casefold()
     assert "couldn't" in failed.casefold() or "could not" in failed.casefold()
@@ -173,6 +175,56 @@ def test_configured_template_expands_without_llm():
         tone="playful",
     )
     assert spoken == "Here's Trivia for you."
+    assert claims_confirmed_display("Showing Weather now.") is True
+    assert claims_confirmed_display("The weather is on the display now.") is True
+    assert claims_confirmed_display("Here's Trivia for you.") is False
+    assert claims_confirmed_display("Of course! I've sent your calendar to the display.") is False
+
+
+def test_configured_confirmation_is_blocked_for_unconfirmed_outcomes():
+    trigger = {
+        "name": "Weather Trigger",
+        "commandName": "nexus_show_zone",
+        "arguments": {"v": 1, "zone": "Weather"},
+        "libraryType": "device_interaction",
+    }
+    configured = "Showing {zone} now."
+    accepted = build_signage_spoken_response(
+        utterance="what's the weather",
+        trigger=trigger,
+        result=_accepted_unconfirmed("Weather"),
+        configured=configured,
+        tone="care",
+    )
+    dry = build_signage_spoken_response(
+        utterance="what's the weather",
+        trigger=trigger,
+        result={"apiAccepted": False, "playerExecuted": False, "dryRun": True, "reason": "dry_run"},
+        configured=configured,
+        tone="care",
+        dry_run=True,
+    )
+    duplicate = build_signage_spoken_response(
+        utterance="what's the weather",
+        trigger=trigger,
+        result=_accepted_unconfirmed("Weather"),
+        configured=configured,
+        tone="care",
+        reason="duplicate",
+    )
+    confirmed = build_signage_spoken_response(
+        utterance="what's the weather",
+        trigger=trigger,
+        result={**_accepted_unconfirmed("Weather"), "playerExecuted": True, "reason": "ok"},
+        configured=configured,
+        tone="care",
+    )
+    assert accepted == "Of course! I've sent the weather to the display."
+    assert "showing weather now" not in dry.casefold()
+    assert dry == "This would show the weather on the display."
+    assert "showing weather now" not in duplicate.casefold()
+    assert duplicate == "That display command was just used."
+    assert confirmed == "Showing Weather now."
 
 
 @pytest.mark.asyncio
@@ -229,10 +281,16 @@ async def test_existing_signage_triggers_speak_friendly_unconfirmed_reply(
         assert hit["playerExecuted"] is None
         assert spoken
         assert spoken.casefold() not in {"ok", "ok.", "okay", "okay."}
-        assert zone in spoken
-        assert "can't confirm" in spoken.casefold()
+        assert "can't confirm" not in spoken.casefold()
+        assert "unconfirmed" not in spoken.casefold()
         assert "on the display now" not in spoken.casefold()
+        assert "I've sent" in spoken
+        assert "display" in spoken.casefold()
         assert "Of course" in spoken
+        if zone == "Calendar":
+            assert spoken == "Of course! I've sent your calendar to the display."
+        if zone == "Weather":
+            assert spoken == "Of course! I've sent the weather to the display."
 
 
 @pytest.mark.asyncio
@@ -283,7 +341,63 @@ async def test_configured_spoken_response_is_respected_after_acceptance(
         source="voice",
         dry_run=False,
     )
-    assert hit["spokenResponse"] == "Showing Weather now."
+    spoken = str(hit.get("spokenResponse") or "")
+    assert spoken != "Showing Weather now."
+    assert "showing weather now" not in spoken.casefold()
+    assert spoken == "Of course! I've sent the weather to the display."
+
+
+@pytest.mark.asyncio
+async def test_configured_confirmation_blocked_on_dry_run_and_duplicate(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    await _assign_signage_library(client, admin_token, SOLID, spoken="Showing {zone} now.")
+    calls: list[bool] = []
+
+    async def fake_execute(command_name, arguments, *, mac, dry_run, approved=None):
+        calls.append(bool(dry_run))
+        if dry_run:
+            return {
+                "action": command_name,
+                "apiAccepted": False,
+                "playerExecuted": False,
+                "reason": "dry_run",
+                "dryRun": True,
+            }
+        return _accepted_unconfirmed(str((arguments or {}).get("zone") or ""))
+
+    monkeypatch.setattr("careconnect_api.command_trigger.execute_revel_command", fake_execute)
+    dry = await evaluate_utterance(
+        db_session,
+        utterance="what's the weather",
+        agent_id=SOLID,
+        device_mac=MAC,
+        source="voice",
+        dry_run=True,
+    )
+    first = await evaluate_utterance(
+        db_session,
+        utterance="what's the weather",
+        agent_id=SOLID,
+        device_mac=MAC,
+        source="voice",
+        dry_run=False,
+    )
+    duplicate = await evaluate_utterance(
+        db_session,
+        utterance="what's the weather",
+        agent_id=SOLID,
+        device_mac=MAC,
+        source="voice",
+        dry_run=False,
+    )
+    assert calls == [True, False]
+    assert "showing weather now" not in str(dry.get("spokenResponse") or "").casefold()
+    assert dry.get("spokenResponse") == "This would show the weather on the display."
+    assert first.get("spokenResponse") == "Of course! I've sent the weather to the display."
+    assert duplicate.get("reason") in {"duplicate", "cooldown"}
+    assert "showing weather now" not in str(duplicate.get("spokenResponse") or "").casefold()
+    assert duplicate.get("spokenResponse") == "That display command was just used."
 
 
 @pytest.mark.asyncio
@@ -313,12 +427,10 @@ async def test_virtual_and_solid_agents_share_signage_speech(
     )
     assert solid["agentType"] == "solid"
     assert virtual["agentType"] == "virtual"
-    assert "Weather" in str(solid.get("spokenResponse") or "")
-    assert "Weather" in str(virtual.get("spokenResponse") or "")
-    assert str(solid.get("spokenResponse") or "").casefold() not in {"ok", "okay.", "okay"}
-    assert str(virtual.get("spokenResponse") or "").casefold() not in {"ok", "okay.", "okay"}
-    assert "On it" in str(virtual.get("spokenResponse") or "")
-    assert "Of course" in str(solid.get("spokenResponse") or "")
+    assert solid.get("spokenResponse") == "Of course! I've sent the weather to the display."
+    assert virtual.get("spokenResponse") == "On it. I've sent the weather to the display."
+    assert "can't confirm" not in str(solid.get("spokenResponse") or "").casefold()
+    assert "can't confirm" not in str(virtual.get("spokenResponse") or "").casefold()
 
 
 @pytest.mark.asyncio

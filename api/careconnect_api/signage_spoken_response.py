@@ -7,6 +7,7 @@ when it is explicitly true.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from sqlalchemy import select
@@ -20,7 +21,7 @@ from .revel_nexus import normalize_mac
 from .trigger_zones import zone_from_arguments
 
 MAX_SPOKEN = 240
-_PLACEHOLDERS = ("question", "trigger", "content", "zone", "command")
+_PLACEHOLDERS = ("question", "trigger", "content", "spoken_content", "spoken_content_cap", "zone", "command")
 
 _TONE_BY_CATEGORY = {
     "care": "care",
@@ -47,6 +48,30 @@ def is_signage_trigger(trigger: dict[str, Any] | None) -> bool:
     return bool(_trigger_is_display(trigger))
 
 
+_SPOKEN_CONTENT = {
+    "calendar": "your calendar",
+    "weather": "the weather",
+    "trivia": "trivia",
+}
+
+_CONFIRMED_DISPLAY_MARKERS = (
+    "is on the display",
+    "is on the screen",
+    "on the display now",
+    "on the screen now",
+    "is showing",
+    "now showing",
+    "showing now",
+    "displayed now",
+    "is displayed",
+    "has been displayed",
+    "appeared on the display",
+    "appeared on the screen",
+)
+_SHOWING_NOW = re.compile(r"\bshowing\b.+\bnow\b")
+_ON_DISPLAY = re.compile(r"\bon the (display|screen)\b")
+
+
 def display_content(trigger: dict[str, Any] | None, arguments: dict[str, Any] | None = None) -> str:
     trigger = trigger or {}
     args = arguments if isinstance(arguments, dict) else (trigger.get("arguments") or {})
@@ -66,6 +91,30 @@ def display_content(trigger: dict[str, Any] | None, arguments: dict[str, Any] | 
         return name
     command = str(trigger.get("commandName") or "").strip()
     return command or "the display"
+
+
+def spoken_content_phrase(content: str) -> str:
+    raw = str(content or "").strip()
+    return _SPOKEN_CONTENT.get(raw.casefold(), raw or "the display")
+
+
+def _capitalize_spoken(text: str) -> str:
+    value = str(text or "").strip()
+    if not value:
+        return "The display"
+    return value[0].upper() + value[1:]
+
+
+def claims_confirmed_display(text: str) -> bool:
+    blob = " ".join(str(text or "").casefold().split())
+    if any(marker in blob for marker in _CONFIRMED_DISPLAY_MARKERS):
+        return True
+    if _SHOWING_NOW.search(blob):
+        return True
+    # "on the display" claims appearance unless the phrase is only a dry-run "would".
+    if _ON_DISPLAY.search(blob) and "would" not in blob:
+        return True
+    return False
 
 
 def personality_tone(personality_id: str | None, category: str | None = None, name: str | None = None) -> str:
@@ -117,6 +166,8 @@ def _values(
         "question": str(utterance or "").strip(),
         "trigger": str(trigger.get("name") or "").strip(),
         "content": display_content(trigger, args),
+        "spoken_content": spoken_content_phrase(display_content(trigger, args)),
+        "spoken_content_cap": _capitalize_spoken(spoken_content_phrase(display_content(trigger, args))),
         "zone": zone,
         "command": str(trigger.get("commandName") or "").strip(),
     }
@@ -138,22 +189,23 @@ def _outcome(result: dict[str, Any] | None, *, dry_run: bool, reason: str | None
 
 
 def _template(tone: str, outcome: str) -> str:
-    content = "{content}"
+    content = "{spoken_content}"
     accepted = {
-        "care": f"Of course. I've sent {content} to the display. I can't confirm it appeared yet.",
-        "calm": f"Alright. I've sent {content} to the display. I can't confirm it appeared yet.",
-        "playful": f"On it. I sent {content} to the display, but I can't confirm it showed up yet.",
-        "crisp": f"Sent {content} to the display. Appearance is unconfirmed.",
-        "upbeat": f"You got it. I've sent {content} to the display. I can't confirm it appeared yet.",
-        "friendly": f"I've sent {content} to the display. I can't confirm it appeared yet.",
+        "care": f"Of course! I've sent {content} to the display.",
+        "calm": f"Alright. I've sent {content} to the display.",
+        "playful": f"On it. I've sent {content} to the display.",
+        "crisp": f"I've sent {content} to the display.",
+        "upbeat": f"You got it. I've sent {content} to the display.",
+        "friendly": f"I've sent {content} to the display.",
     }
+    confirmed_content = "{spoken_content_cap}"
     confirmed = {
-        "care": f"Of course. {content} is on the display now.",
-        "calm": f"Alright. {content} is on the display now.",
-        "playful": f"Done. {content} is on the display.",
-        "crisp": f"{content} is on the display.",
-        "upbeat": f"You got it. {content} is on the display now.",
-        "friendly": f"{content} is on the display now.",
+        "care": f"Of course! {confirmed_content} is on the display now.",
+        "calm": f"Alright. {confirmed_content} is on the display now.",
+        "playful": f"Done. {confirmed_content} is on the display.",
+        "crisp": f"{confirmed_content} is on the display.",
+        "upbeat": f"You got it. {confirmed_content} is on the display now.",
+        "friendly": f"{confirmed_content} is on the display now.",
     }
     failed = {
         "care": f"I'm sorry. I couldn't send {content} to the display.",
@@ -205,10 +257,14 @@ def build_signage_spoken_response(
     values = _values(utterance=utterance, trigger=trigger, arguments=arguments)
     outcome = _outcome(result, dry_run=dry_run, reason=reason)
     configured_text = str(configured or "").strip()
-    # A configured success phrase must not be spoken after a failed command.
-    if configured_text and outcome != "failed":
-        return expand_configured_template(configured_text, values)
-    return expand_configured_template(_template(tone, outcome), values)
+    fallback = expand_configured_template(_template(tone, outcome), values)
+    if not configured_text or outcome == "failed":
+        return fallback
+    expanded = expand_configured_template(configured_text, values)
+    # Accepted-only, dry-run, and duplicate outcomes are not confirmed display.
+    if outcome != "confirmed" and claims_confirmed_display(expanded):
+        return fallback
+    return expanded
 
 
 async def resolve_signage_personality(
