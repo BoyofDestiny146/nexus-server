@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ApiError, apiGet, apiPost, getCurrentUser, setSession, type User } from "@/lib/api";
+import Image from "next/image";
 import { Loader2, ArrowRight } from "lucide-react";
 
 interface LoginResp {
@@ -61,6 +62,17 @@ export default function LoginPage() {
       </div>
 
       <div className="relative w-full max-w-md">
+        <div className="mb-6">
+          <Image
+            src="/nexus-logo.gif"
+            alt="Nexus Beyond Conversation"
+            width={1325}
+            height={399}
+            className="w-full h-auto"
+            priority
+            unoptimized
+          />
+        </div>
         <div className="card p-9 bg-white">
           <div className="kicker mb-3">Staff console</div>
           <h1 className="display-2 text-slate-deep">Sign in</h1>

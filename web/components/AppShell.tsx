@@ -92,12 +92,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="px-6 pt-7 pb-6 border-b border-slate-line/70">
           <Link href="/patients" className="block" aria-label="Nexus home">
             <Image
-              src="/nexus-logo.png"
-              alt="Nexus"
-              width={2046}
-              height={769}
+              src="/nexus-logo.gif"
+              alt="Nexus Beyond Conversation"
+              width={1325}
+              height={399}
               className="w-full h-auto"
               priority
+              unoptimized
             />
           </Link>
         </div>
