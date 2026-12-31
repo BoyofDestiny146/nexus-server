@@ -949,6 +949,32 @@ class DeliveryAckProtocolTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(firmware_ack_state(self.conn, first), ACK_UNKNOWN)
         self.assertNotEqual(firmware_ack_state(self.conn, second), ACK_FIRMWARE_OUTPUT_DRAINED)
 
+    async def test_sentence_audio_keeps_delivery_captured_before_sentence_start(self):
+        self.conn.cc_speech_session_id = self.conn.session_id
+        generation = self.conn.cc_speech_generation
+        await send_tts_message(self.conn, "start")
+        first = self.conn.cc_current_speech_delivery_id
+        original_send = self.conn.websocket.send
+
+        async def hijack(payload):
+            await original_send(payload)
+            if isinstance(payload, str) and '"sentence_start"' in payload:
+                begin_new_speech_turn(self.conn)
+                await send_tts_message(self.conn, "start")
+
+        self.conn.websocket.send = hijack
+        await sendAudioMessage(
+            self.conn,
+            SentenceType.LAST,
+            [b"one", b"two"],
+            "Captured sentence.",
+            speech_generation=generation,
+        )
+        self.assertEqual(self.conn.cc_speech_deliveries[first]["audio_frame_count"], 2)
+        second = self.conn.cc_current_speech_delivery_id
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.conn.cc_speech_deliveries[second]["audio_frame_count"], 0)
+
     async def test_timeout_map_stays_bounded_with_delivery_records(self):
         for _ in range(DELIVERY_ACK_MAX_RECORDS + 5):
             await send_tts_message(self.conn, "start")

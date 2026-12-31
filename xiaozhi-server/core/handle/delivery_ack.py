@@ -288,7 +288,14 @@ def register_speech_delivery(conn: Any, generation: int | None = None) -> str | 
             f"generation={record['generation']}",
         )
     if superseded_id:
-        _schedule_timeout(conn, superseded_id, _timeout_seconds(conn, superseded_frames))
+        # Remaining audio may still be transmitting. Use the maximum bound now
+        # and replace it with the actual frame-based timeout when that send ends.
+        _schedule_timeout(
+            conn,
+            superseded_id,
+            _timeout_seconds(conn, superseded_frames, maximum=True),
+            replace=True,
+        )
         _log(
             conn,
             f"delivery_ack superseded speech_delivery_id={superseded_id} "
@@ -521,13 +528,44 @@ def mark_delivery_stream_ended(conn: Any, reason: str) -> None:
             f"ack_state={record.get('ack_state')}",
         )
     if delivery_id:
-        _schedule_timeout(conn, str(delivery_id), timeout_s)
+        _schedule_timeout(conn, str(delivery_id), timeout_s, replace=True)
 
 
-def _timeout_seconds(conn: Any, frames: int) -> float:
+def schedule_superseded_delivery_timeout(conn: Any, speech_delivery_id: str) -> None:
+    """After a superseded send finishes, bound the missing ACK from actual frames."""
+    if not delivery_ack_negotiated(conn):
+        return
+    frames = 0
+    with _lock(conn):
+        store = getattr(conn, "cc_speech_deliveries", None)
+        if not isinstance(store, dict):
+            return
+        record = store.get(str(speech_delivery_id))
+        if not isinstance(record, dict):
+            return
+        if record.get("terminal_event") or record.get("ack_state") in _ACK_TERMINAL_STATES:
+            return
+        current_id = getattr(conn, "cc_current_speech_delivery_id", None)
+        if str(speech_delivery_id) == str(current_id) and not record.get("stream_ended"):
+            return
+        frames = int(record.get("audio_frame_count") or 0)
+        if record.get("ack_state") not in _ACK_TERMINAL_STATES:
+            if record.get("ack_state") == ACK_GENERATED:
+                record["ack_state"] = ACK_TRANSMITTED
+    _schedule_timeout(
+        conn,
+        str(speech_delivery_id),
+        _timeout_seconds(conn, frames),
+        replace=True,
+    )
+
+
+def _timeout_seconds(conn: Any, frames: int, maximum: bool = False) -> float:
     override = getattr(conn, "cc_delivery_ack_timeout_s", None)
     if override is not None:
         return max(0.01, float(override))
+    if maximum:
+        return DELIVERY_ACK_TIMEOUT_MAX_S
     return min(
         DELIVERY_ACK_TIMEOUT_MAX_S,
         max(
@@ -537,7 +575,9 @@ def _timeout_seconds(conn: Any, frames: int) -> float:
     )
 
 
-def _schedule_timeout(conn: Any, delivery_id: str, timeout_s: float) -> None:
+def _schedule_timeout(
+    conn: Any, delivery_id: str, timeout_s: float, replace: bool = False
+) -> None:
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -546,7 +586,7 @@ def _schedule_timeout(conn: Any, delivery_id: str, timeout_s: float) -> None:
             return
 
         def _start() -> None:
-            _schedule_timeout(conn, delivery_id, timeout_s)
+            _schedule_timeout(conn, delivery_id, timeout_s, replace=replace)
 
         try:
             loop.call_soon_threadsafe(_start)
@@ -561,7 +601,9 @@ def _schedule_timeout(conn: Any, delivery_id: str, timeout_s: float) -> None:
     _prune_timeouts(conn)
     existing = timeouts.get(delivery_id)
     if existing is not None and not existing.done():
-        return
+        if not replace:
+            return
+        existing.cancel()
 
     async def _expire() -> None:
         try:

@@ -57,8 +57,6 @@ async def sendAudioMessage(conn, sentenceType, audios, text, speech_generation=N
         conn.tts.tts_audio_first_sentence = False
         pre_buffer = True
 
-    await send_tts_message(conn, "sentence_start", text)
-
     tx_delivery_id = None
     if delivery_ack_negotiated(conn):
         from core.handle.delivery_ack import unfinished_speech_delivery
@@ -66,9 +64,17 @@ async def sendAudioMessage(conn, sentenceType, audios, text, speech_generation=N
         unfinished = unfinished_speech_delivery(conn)
         if unfinished is not None:
             tx_delivery_id = unfinished.get("speech_delivery_id")
+
+    await send_tts_message(conn, "sentence_start", text)
+
     await sendAudio(conn, audios, pre_buffer, speech_delivery_id=tx_delivery_id)
 
     await send_tts_message(conn, "sentence_end", text)
+
+    if delivery_ack_negotiated(conn) and tx_delivery_id:
+        from core.handle.delivery_ack import schedule_superseded_delivery_timeout
+
+        schedule_superseded_delivery_timeout(conn, str(tx_delivery_id))
 
     # careconnect: assistant-turn persistence is now owned by the upstream
     # report queue worker exclusively (Bug 1 fix). Calling _careconnect_persist
