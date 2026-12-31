@@ -93,6 +93,9 @@ test("Nexus logo remains in the sidebar header", () => {
   const shell = readFileSync(join(here, "../components/AppShell.tsx"), "utf8");
   assert.match(shell, /nexus-logo\.webp/);
   assert.match(shell, /alt="Nexus Beyond Conversation"/);
+  assert.match(shell, /clipPath/);
+  assert.match(shell, /76\.2264%/);
+  assert.match(shell, /75\.1880%/);
   assert.doesNotMatch(shell, /Local install/i);
   assert.doesNotMatch(shell, />\s*careconnect\s*</);
 });
