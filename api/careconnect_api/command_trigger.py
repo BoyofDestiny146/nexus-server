@@ -631,9 +631,14 @@ async def evaluate_utterance(
 
         tokens = tokenize(utterance)
         named = _mentioned_portal_metrics(tokens) - {"caregivers"}
-        if tokens == ["distance"] or "walking distance" in " ".join(tokens):
+        if "distance" in tokens and "steps" not in tokens and "to" not in tokens:
             named.add("distance")
         refused = _utterance_refused(tokens)
+        if not refused:
+            for index, token in enumerate(tokens):
+                if token in {"no", "not"} and index + 1 < len(tokens) and tokens[index + 1] not in {"sure", "problem"}:
+                    refused = True
+                    break
         if (
             len(named) == 1
             and not refused
@@ -653,7 +658,7 @@ async def evaluate_utterance(
                     utterance = "How far have I walked in the last three days?"
                 elif period == "14d":
                     utterance = "How far have I walked in the last two weeks?"
-                elif " this week " in f" {period_text} " and "weekend" not in period_text:
+                elif " this week " in f" {period_text} ":
                     utterance = "How far have I walked this week?"
                 elif period == "7d":
                     utterance = "How far have I walked last week?"
@@ -667,7 +672,7 @@ async def evaluate_utterance(
                 utterance = f"What is my {metric} over the last three days?"
             elif period == "14d":
                 utterance = f"What is my {metric} over the last two weeks?"
-            elif " this week " in f" {period_text} " and "weekend" not in period_text:
+            elif " this week " in f" {period_text} ":
                 utterance = f"What is my {metric} this week?"
             elif period == "7d":
                 utterance = f"What is my {metric} last week?"
