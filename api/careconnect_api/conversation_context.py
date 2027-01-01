@@ -114,15 +114,24 @@ def measurement_label(metric: str | None) -> str:
 def resolve_followup_question(utterance: str, context: dict[str, Any]) -> str:
     label = measurement_label(str(context.get("measurement") or ""))
     text = " ".join(tokenize(utterance))
+    period = None
+    if "last week" in text:
+        period = "last week"
+    elif "yesterday" in text:
+        period = "yesterday"
+    elif "today" in text or "this morning" in text:
+        period = "today"
     if "highest" in text:
-        if "last week" in text:
-            return f"What was my highest recorded {label} last week?"
-        if "yesterday" in text:
-            return f"What was my highest recorded {label} yesterday?"
+        if period:
+            return f"What was my highest recorded {label} {period}?"
         return f"What was my highest recorded {label}?"
-    if "compare" in text or "last week" in text:
+    if "compare" in text:
+        if period and period != "last week":
+            return f"How does my {label} compare to {period}?"
         return f"How does my {label} compare to last week?"
-    if "yesterday" in text:
+    if period == "last week":
+        return f"How does my {label} compare to last week?"
+    if period == "yesterday":
         return f"What was my {label} yesterday?"
     if "better" in text:
         return f"Is my latest recorded {label} better than the earlier recorded {label}?"

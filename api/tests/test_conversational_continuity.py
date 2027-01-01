@@ -166,6 +166,20 @@ def test_walking_statement_and_symptom_stay_off_distance_request():
     )
     assert "highest" in highest
     assert "compare" not in highest
+    assert "last week" in highest
+    highest_today = resolve_followup_question(
+        "What was my highest today?",
+        {"measurement": "bloodPressure"},
+    )
+    assert "highest" in highest_today
+    assert "today" in highest_today
+    compare_today = resolve_followup_question(
+        "How does that compare for today?",
+        {"measurement": "bloodPressure"},
+    )
+    assert "compare" in compare_today
+    assert "today" in compare_today
+    assert "last week" not in compare_today
     from careconnect_api.command_trigger_match import is_calendar_display_request
 
     assert is_calendar_display_request("Show me my calendar on the TV.") is True
