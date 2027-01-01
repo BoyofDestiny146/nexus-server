@@ -29,7 +29,6 @@ _DISPLAY_TOKENS = {
     "put",
     "television",
     "tv",
-    "see",
 }
 _DISPLAY_PHRASES = (
     "on the display",
@@ -41,8 +40,6 @@ _DISPLAY_PHRASES = (
     "on the tv",
     "on my tv",
     "calendar display",
-    "let me see",
-    "let me look",
 )
 _INFO_TOKENS = {
     "what",
@@ -172,7 +169,10 @@ def matching_triggers(utterance: str, triggers: list[dict[str, Any]]) -> list[di
         if best is None and is_calendar_display(trigger) and (
             is_calendar_display_request(utterance) or is_ambiguous_schedule_question(utterance)
         ):
-            best = "calendar display request" if is_calendar_display_request(utterance) else "calendar schedule question"
+            from .command_trigger_match import _contains_negation_before
+
+            if not _contains_negation_before(tokenize(utterance), len(tokenize(utterance))):
+                best = "calendar display request" if is_calendar_display_request(utterance) else "calendar schedule question"
         if best:
             hits.append({**trigger, "matchedPhrase": best})
     return hits

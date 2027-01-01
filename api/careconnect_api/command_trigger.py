@@ -597,15 +597,23 @@ async def evaluate_utterance(
     from .models import AiAgent
     from .portal_information_request import UNAUTHORIZED_SPEECH
 
-    if is_contextual_followup(utterance):
-        prior = await load_conversation_context(
-            db,
-            agent_id=agent_id,
-            session_id=session_id,
-            agent_type=agent_type,
+    prior = await load_conversation_context(
+        db,
+        agent_id=agent_id,
+        session_id=session_id,
+        agent_type=agent_type,
+    )
+    followup = is_contextual_followup(utterance)
+    if not followup and prior and prior.get("measurement"):
+        from .command_trigger_match import tokenize
+
+        text = " ".join(tokenize(utterance))
+        followup = any(
+            phrase in text
+            for phrase in ("how am i doing", "should i do more", "am i doing okay", "am i doing good")
         )
+    if followup:
         if prior is None or not prior.get("measurement"):
-            from .command_trigger_match import is_period_followup
             from .portal_authorization import portal_execute_authorized
             from .portal_execution_setting import portal_execution_runtime_enabled
 
@@ -744,6 +752,14 @@ async def evaluate_utterance(
         return base
 
     if _cooldown_hit(trigger, agent_id, utterance):
+        if decision.get("continueConversation"):
+            # The display command is still cooling down. Spoken schedule
+            # retrieval must continue.
+            base["handled"] = False
+            base["spokenResponse"] = None
+            base["speak"] = False
+            base["reason"] = "calendar_display_and_speak"
+            return base
         base["reason"] = "cooldown"
         base["handled"] = True
         base["spokenResponse"] = trigger.get("spokenResponse") or "That command was just used."

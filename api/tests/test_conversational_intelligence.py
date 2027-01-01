@@ -11,8 +11,15 @@ from careconnect_api.command_trigger import _LAST_FIRE
 from careconnect_api.command_trigger_match import (
     is_ambiguous_schedule_question,
     is_calendar_display_request,
+    is_health_information_request,
     is_trivia_request,
     is_walking_distance_request,
+    select_trigger,
+)
+from careconnect_api.conversation_context import (
+    remember_trivia_context,
+    resolve_followup_question,
+    trivia_context_active,
 )
 from careconnect_api.conversation_context import clear_conversation_context, is_contextual_followup
 from careconnect_api.conversation_triggers import evaluate_conversation_turn
@@ -91,6 +98,23 @@ async def _authorized(client: AsyncClient, admin_token: str, monkeypatch) -> Non
 def test_ted_followups_and_signage_phrases_are_classified():
     assert is_contextual_followup("Is that okay, how am I doing?") is True
     assert is_contextual_followup("Is that good, should I do more?") is True
+    assert is_contextual_followup("How am I doing?") is False
+    assert is_contextual_followup("Should I do more?") is False
+    assert is_health_information_request("Let me see my heart rate.") is True
+    assert is_calendar_display_request("When can I see my appointment?") is False
+    assert is_ambiguous_schedule_question("When can I see my appointment?") is True
+    assert is_calendar_display_request("What's my medication schedule?") is False
+    assert is_ambiguous_schedule_question("What's my medication schedule?") is False
+    assert is_calendar_display_request("Show the bus schedule.") is False
+    assert is_trivia_request("Don't play trivia.") is False
+    assert is_trivia_request("Don't play trirevia.") is False
+    today = resolve_followup_question("Is that good today?", {"measurement": "bloodPressure"})
+    assert "today" in today
+    distance_follow = resolve_followup_question(
+        "Is that good, should I do more?",
+        {"measurement": "distance"},
+    )
+    assert is_walking_distance_request(distance_follow) is True
     assert is_trivia_request("Let's play trivia.") is True
     assert is_trivia_request("Do you want to play trivia with me?") is True
     assert is_trivia_request("I want to play trivia.") is True
@@ -328,3 +352,143 @@ async def test_steps_question_stays_steps_and_missing_distance_is_explained(
     assert walked["spokenResponse"] == DISTANCE_UNAVAILABLE_SPEECH
     assert "1101" not in (walked.get("spokenResponse") or "")
     assert "recorded 1101" not in (walked.get("spokenResponse") or "").casefold()
+
+
+@pytest.mark.asyncio
+async def test_bugbot_guards_negation_cooldown_and_distance_followup(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    captured: list[dict] = []
+
+    async def _capture(payload, transport=None, timeout_s=None):
+        captured.append(dict(payload))
+        if payload.get("metric") == "distance":
+            return 200, {
+                "schemaVersion": "1.0",
+                "requestId": payload["requestId"],
+                "correlationId": payload["correlationId"],
+                "accountId": payload["accountId"],
+                "clientId": payload["clientId"],
+                "informationType": payload["informationType"],
+                "status": "ok",
+                "generatedAt": payload["generatedAt"],
+                "spoken": "Your watch recorded 1101 steps today.",
+                "facts": {
+                    "requestMode": "conversational",
+                    "interpretedIntent": "historical",
+                    "metrics": [{"metric": "steps", "latest": 1101, "unit": "steps"}],
+                    "aiInvoked": False,
+                },
+                "error": None,
+            }, None
+        from careconnect_api.portal_information_mock import mock_portal_information
+
+        return await mock_portal_information(payload)
+
+    async def _fake_execute(command, arguments, mac=None, dry_run=False, approved=None):
+        return {"apiAccepted": True, "playerExecuted": None, "dryRun": dry_run, "command": command}
+
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _capture)
+    monkeypatch.setattr("careconnect_api.command_trigger.execute_revel_command", _fake_execute)
+    await _assign_live_bio_watch(client, admin_token)
+    await _assign_live_calendar(client, admin_token)
+    await _assign_conversational(client, admin_token, SOLID)
+
+    heart = await evaluate_conversation_turn(
+        db_session,
+        utterance="Let me see my heart rate.",
+        agent_id=SOLID,
+        session_id="sess-heart-see",
+        device_mac=MAC,
+    )
+    assert heart["handled"] is True
+    assert "heart" in captured[-1]["question"].casefold()
+
+    ordinary = await evaluate_conversation_turn(
+        db_session,
+        utterance="How am I doing?",
+        agent_id=SOLID,
+        session_id="sess-ordinary",
+        device_mac=MAC,
+        dry_run=True,
+    )
+    assert ordinary.get("reason") != "followup_needs_context"
+    assert ordinary.get("handled") is not True or "Which measurement" not in (ordinary.get("spokenResponse") or "")
+
+    for utterance in ("Don't play trivia.", "Don't show my appointments.", "What's my medication schedule?", "Show the bus schedule."):
+        miss = await evaluate_conversation_turn(
+            db_session,
+            utterance=utterance,
+            agent_id=SOLID,
+            session_id=f"sess-miss-{utterance}",
+            device_mac=MAC,
+            dry_run=True,
+        )
+        zone = ((miss.get("arguments") or {}).get("zone") or "")
+        assert zone not in {"Trivia", "Calendar"}, utterance
+
+    see = await evaluate_conversation_turn(
+        db_session,
+        utterance="When can I see my appointment?",
+        agent_id=SOLID,
+        session_id="sess-see-appt",
+        device_mac=MAC,
+        dry_run=True,
+    )
+    assert see["handled"] is False
+    assert see["reason"] == "calendar_display_and_speak"
+
+    first = await evaluate_conversation_turn(
+        db_session,
+        utterance="What's on my schedule today?",
+        agent_id=SOLID,
+        session_id="sess-cool",
+        device_mac=MAC,
+    )
+    second = await evaluate_conversation_turn(
+        db_session,
+        utterance="What's the schedule?",
+        agent_id=SOLID,
+        session_id="sess-cool",
+        device_mac=MAC,
+    )
+    assert first["reason"] == "calendar_display_and_speak"
+    assert first["handled"] is False
+    assert second["reason"] == "calendar_display_and_speak"
+    assert second["handled"] is False
+
+    walked = await evaluate_conversation_turn(
+        db_session,
+        utterance="How far have I walked?",
+        agent_id=SOLID,
+        session_id="sess-distance-follow",
+        device_mac=MAC,
+    )
+    assert walked["spokenResponse"] == DISTANCE_UNAVAILABLE_SPEECH
+    more = await evaluate_conversation_turn(
+        db_session,
+        utterance="Is that good, should I do more?",
+        agent_id=SOLID,
+        session_id="sess-distance-follow",
+        device_mac=MAC,
+    )
+    assert captured[-1]["metric"] == "distance"
+    assert more["spokenResponse"] == DISTANCE_UNAVAILABLE_SPEECH
+    assert "1101" not in (more.get("spokenResponse") or "")
+
+    remember_trivia_context(SOLID, "sess-keep")
+    clear_conversation_context(SOLID, None)
+    assert trivia_context_active(SOLID, "sess-keep") is True
+    calendar_triggers = [
+        {
+            "id": "cal",
+            "name": "Calendar Display",
+            "enabled": True,
+            "matchingMethod": "keyword",
+            "phrases": ["appointment", "appointments"],
+            "commandName": "nexus_show_zone",
+            "arguments": {"zone": "Calendar"},
+            "libraryType": "device_interaction",
+        }
+    ]
+    assert select_trigger("Don't show my appointments.", calendar_triggers)["matched"] is False

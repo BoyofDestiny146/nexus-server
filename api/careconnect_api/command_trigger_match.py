@@ -258,8 +258,6 @@ _DISPLAY_PHRASES = (
     "on the screen",
     "on the television",
     "on the tv",
-    "let me see",
-    "let me look",
 )
 _SYMPTOM_TOKENS = {
     "hurting",
@@ -368,12 +366,7 @@ def _utterance_text(utterance: str) -> tuple[str, list[str], set[str]]:
 
 def is_display_request(utterance: str) -> bool:
     text, _tokens, token_set = _utterance_text(utterance)
-    if bool(token_set & _DISPLAY_TOKENS) or any(phrase in text for phrase in _DISPLAY_PHRASES):
-        return True
-    # "See my calendar" is a display request. "I see" is not.
-    if "see" in token_set and token_set & {"calendar", "schedule", "appointment", "appointments"}:
-        return True
-    return False
+    return bool(token_set & _DISPLAY_TOKENS) or any(phrase in text for phrase in _DISPLAY_PHRASES)
 
 
 def is_symptom_statement(utterance: str) -> bool:
@@ -388,6 +381,7 @@ def is_walking_distance_request(utterance: str) -> bool:
         return False
     asked = bool(token_set & _INFO_TOKENS) or (utterance or "").strip().endswith("?")
     asked = asked or any(phrase in text for phrase in _INFO_PHRASES)
+    asked = asked or "explain" in token_set or "report" in token_set
     if not asked:
         return False
     if "how far" in text:
@@ -417,37 +411,63 @@ def followup_measurement_question(previous: str, followup: str) -> str:
     return previous.strip()
 
 
-def is_calendar_display_request(utterance: str) -> bool:
-    """Display calendar or schedule. A verbal appointment question is not a display request."""
-    if not is_display_request(utterance):
+_NON_CALENDAR_SCHEDULE = {
+    "medication",
+    "medicine",
+    "bus",
+    "train",
+    "tv",
+    "television",
+    "weather",
+    "work",
+    "shift",
+}
+
+
+def _calendar_topic(token_set: set[str], text: str) -> bool:
+    if token_set & {"calendar", "appointment", "appointments"}:
+        return True
+    if token_set & _NON_CALENDAR_SCHEDULE:
         return False
-    _text, _tokens, token_set = _utterance_text(utterance)
-    if token_set & {"weather", "trivia", "trirevia"}:
-        return False
-    text = " ".join(tokenize(utterance))
     return any(
         phrase in text
         for phrase in (
-            "my calendar",
             "my schedule",
-            "the calendar",
             "the schedule",
-            "my appointment",
-            "my appointments",
-            "the appointment",
-            "the appointments",
+            "my calendar",
+            "the calendar",
         )
-    ) or bool(token_set & {"calendar", "schedule", "appointment", "appointments"})
+    )
+
+
+def is_calendar_display_request(utterance: str) -> bool:
+    """Display calendar or schedule. A verbal appointment question is not a display request."""
+    text, _tokens, token_set = _utterance_text(utterance)
+    if token_set & {"weather", "trivia", "trirevia"}:
+        return False
+    asked_when = bool(token_set & {"when", "what", "whats"})
+    see_display = "see" in token_set and not asked_when
+    display = (
+        is_display_request(utterance)
+        or "let me see" in text
+        or "let me look" in text
+        or see_display
+    )
+    if not display:
+        return False
+    return _calendar_topic(token_set, text)
 
 
 def is_ambiguous_schedule_question(utterance: str) -> bool:
     """True for a spoken schedule question that is not an explicit display request."""
     if is_calendar_display_request(utterance) or is_display_request(utterance):
         return False
-    _text, _tokens, token_set = _utterance_text(utterance)
+    text, _tokens, token_set = _utterance_text(utterance)
     if token_set & {"weather", "trivia", "trirevia"}:
         return False
-    if not (token_set & {"calendar", "schedule", "scheduled", "appointment", "appointments", "meeting", "meetings"}):
+    if not _calendar_topic(token_set, text) and not (
+        token_set & {"meeting", "meetings"} and not (token_set & _NON_CALENDAR_SCHEDULE)
+    ):
         return False
     asked = bool(token_set & {"what", "whats", "when", "do", "does", "any", "have"})
     asked = asked or (utterance or "").strip().endswith("?")
@@ -465,12 +485,23 @@ def is_trivia_request(utterance: str, *, trivia_context: bool = False) -> bool:
     ``trirevia`` is an observed recognition of trivia. ``Tvio`` matches only
     after a trivia-related turn. Unrestricted fuzzy matching is not used.
     """
-    _text, _tokens, token_set = _utterance_text(utterance)
-    if token_set & _TRIVIA_TOKENS:
-        return True
-    if trivia_context and token_set & _TRIVIA_CONTEXT_TOKENS and (token_set & _TRIVIA_PLAY_TOKENS or "want" in token_set):
-        return True
-    return False
+    tokens = tokenize(utterance)
+    token_set = set(tokens)
+    matched_at = None
+    for index, token in enumerate(tokens):
+        if token in _TRIVIA_TOKENS:
+            matched_at = index
+            break
+        if (
+            trivia_context
+            and token in _TRIVIA_CONTEXT_TOKENS
+            and (token_set & _TRIVIA_PLAY_TOKENS or "want" in token_set)
+        ):
+            matched_at = index
+            break
+    if matched_at is None:
+        return False
+    return not _contains_negation_before(tokens, matched_at)
 
 
 def _trivia_display_trigger(trigger: dict[str, Any]) -> bool:
@@ -498,6 +529,7 @@ def is_health_information_request(utterance: str) -> bool:
     asked = asked or (utterance or "").strip().endswith("?")
     asked = asked or bool(mentioned_time_period(utterance))
     asked = asked or any(phrase in text for phrase in _PERIOD_PHRASES)
+    asked = asked or "let me see" in text or "let me look" in text
     if is_symptom_statement(utterance) and not asked:
         return False
     return asked
@@ -705,13 +737,30 @@ def select_trigger(
                     negated = True
                     continue
                 best_phrase = natural
+        if negated:
+            continue
         if best_phrase is None and is_calendar_display_request(utterance) and _calendar_display_trigger(trigger):
+            if _contains_negation_before(tokenize(utterance), len(tokenize(utterance))):
+                negated = True
+                continue
             best_phrase = "calendar display request"
         if best_phrase is None and is_ambiguous_schedule_question(utterance) and _calendar_display_trigger(trigger):
+            if _contains_negation_before(tokenize(utterance), len(tokenize(utterance))):
+                negated = True
+                continue
             best_phrase = "calendar schedule question"
         if best_phrase is None and is_trivia_request(utterance, trivia_context=trivia_context) and _trivia_display_trigger(trigger):
             best_phrase = "trivia request"
         if best_phrase is None and is_walking_distance_request(utterance) and _distance_portal_trigger(trigger):
+            tokens = tokenize(utterance)
+            start = 0
+            for index, token in enumerate(tokens):
+                if token in {"far", "distance", "walk", "walked", "walking"}:
+                    start = index
+                    break
+            if _contains_negation_before(tokens, start):
+                negated = True
+                continue
             best_phrase = "walking distance request"
         if best_phrase is None:
             continue

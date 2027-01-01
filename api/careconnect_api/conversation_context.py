@@ -47,11 +47,8 @@ def clear_conversation_context(agent_id: str | None = None, session_id: str | No
         _STORE.pop((agent_id, session_id), None)
         _TRIVIA_STORE.pop((agent_id, session_id), None)
         return
-    if agent_id:
-        for key in [item for item in _STORE if item[0] == agent_id]:
-            _STORE.pop(key, None)
-        for key in [item for item in _TRIVIA_STORE if item[0] == agent_id]:
-            _TRIVIA_STORE.pop(key, None)
+    if agent_id and not session_id:
+        # A missing session must not erase this Agent's other sessions.
         return
     _STORE.clear()
     _TRIVIA_STORE.clear()
@@ -92,6 +89,10 @@ def is_contextual_followup(utterance: str) -> bool:
         "what was my highest",
         "is that okay",
         "is that good",
+    )
+    # These wellness phrases are follow-ups only when the turn refers to "that"
+    # or when the caller already has measurement context.
+    contextual_phrases = (
         "how am i doing",
         "should i do more",
         "am i doing okay",
@@ -99,7 +100,8 @@ def is_contextual_followup(utterance: str) -> bool:
     )
     remaining = f" {text} "
     found = False
-    for phrase in sorted(phrases, key=len, reverse=True):
+    search = phrases + contextual_phrases if "that" in text.split() else phrases
+    for phrase in sorted(search, key=len, reverse=True):
         needle = f" {phrase} "
         while needle in remaining:
             remaining = remaining.replace(needle, " ", 1)
@@ -162,16 +164,27 @@ def resolve_followup_question(utterance: str, context: dict[str, Any]) -> str:
         return f"What was my {label} yesterday?"
     if "better" in text:
         return f"Is my latest recorded {label} better than the earlier recorded {label}?"
+    if is_period_followup(utterance) or period == "today":
+        if label == "walking distance":
+            return "How far have I walked so far today?"
+        if "okay" in text or "good" in text or "doing" in text or "more" in text:
+            return (
+                f"Explain my recorded {label} today. "
+                "Report only the recorded measurement and when it was taken. "
+                "Do not say whether the person is okay."
+            )
+        return f"What is my {label} so far today?"
     if "okay" in text or "good" in text or "doing" in text or "more" in text:
+        if label == "walking distance":
+            return (
+                "How far have I walked? "
+                "Report only the recorded walking distance."
+            )
         return (
             f"Explain my latest recorded {label}. "
             "Report only the recorded measurement and when it was taken. "
             "Do not say whether the person is okay."
         )
-    if is_period_followup(utterance) or "today" in text:
-        if label == "walking distance":
-            return "How far have I walked so far today?"
-        return f"What is my {label} so far today?"
     return (
         f"Explain my latest recorded {label}. "
         "Report only the recorded measurement and when it was taken."
