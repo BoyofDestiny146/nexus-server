@@ -5,8 +5,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .bridgingcare_events import portal_mapping_for_agent
-from .portal_authorization import authorization_view, get_authorization_row
+from .portal_authorization import authorization_view, get_authorization_row, resolve_portal_mapping
 from .portal_execution_setting import (
     administrator_execution_enabled,
     environment_interlock_enabled,
@@ -60,9 +59,14 @@ def connectivity_speech(
     )
 
 
-async def portal_connectivity_status(db: AsyncSession, agent_id: str) -> dict[str, Any]:
+async def portal_connectivity_status(
+    db: AsyncSession,
+    agent_id: str,
+    *,
+    device_mac: str | None = None,
+) -> dict[str, Any]:
     auth = authorization_view(agent_id, await get_authorization_row(db, agent_id))
-    mapped = await portal_mapping_for_agent(db, agent_id)
+    mapped, _mapping_reason = await resolve_portal_mapping(db, agent_id, device_mac=device_mac)
     configured = bool(portal_information_url()) and bool(portal_information_secret())
     administrator_enabled = await administrator_execution_enabled(db)
     interlock_enabled = environment_interlock_enabled()

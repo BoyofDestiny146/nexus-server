@@ -560,7 +560,13 @@ async def evaluate_utterance(
     )
     if owned_decision.get("matched"):
         decision = owned_decision
-    elif owned_decision.get("ambiguous") or owned_decision.get("negated"):
+    elif owned_decision.get("negated"):
+        decision = owned_decision
+    elif owned_decision.get("ambiguous") and not owned_decision.get("spokenResponse"):
+        decision = owned_decision
+    elif assigned_decision.get("matched"):
+        decision = assigned_decision
+    elif owned_decision.get("ambiguous"):
         decision = owned_decision
     else:
         decision = assigned_decision
@@ -600,7 +606,7 @@ async def evaluate_utterance(
         if is_portal_connectivity_question(utterance):
             from .portal_connectivity import portal_connectivity_status
 
-            status = await portal_connectivity_status(db, agent_id)
+            status = await portal_connectivity_status(db, agent_id, device_mac=speaking_mac)
             base["handled"] = True
             base["reason"] = "portal_connectivity"
             base["spokenResponse"] = status["spokenResponse"]

@@ -502,14 +502,15 @@ class ConnectionHandler:
                     self.logger.bind(tag=TAG).warning(
                         f"careconnect persona lookup failed (non-fatal): {type(e).__name__}"
                     )
-                prompt_now = str(self.config.get("prompt") or "")
                 portal_guard = (
                     " Never claim you accessed BridgingCare or the Portal unless a Portal "
                     "request succeeded. Never invent resident measurements. If you do not "
                     "have a retrieved reading, say you do not have it."
                 )
-                if portal_guard.strip() not in prompt_now:
-                    self.config["prompt"] = prompt_now + portal_guard
+                if portal_guard.strip() not in user_prompt:
+                    user_prompt = user_prompt + portal_guard
+                if portal_guard.strip() not in str(self.config.get("prompt") or ""):
+                    self.config["prompt"] = str(self.config.get("prompt") or "") + portal_guard
                 # careconnect: offer Revel tools only to the agent bound to the
                 # authorized Nexus MAC. Other agents stay on global nointent.
                 try:

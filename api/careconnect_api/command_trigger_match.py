@@ -288,9 +288,18 @@ _PERIOD_PHRASES = (
     "past week",
     "past two weeks",
 )
-CLARIFY_MEASUREMENT_SPEECH = (
-    "Which measurement should I check: heart rate, blood pressure, or oxygen?"
-)
+CLARIFY_MEASUREMENT_SPEECH = "Which measurement should I check?"
+
+
+def clarify_measurement_speech(utterance: str) -> str:
+    metrics = sorted(_mentioned_portal_metrics(tokenize(utterance)) - {"caregivers"})
+    if len(metrics) < 2:
+        return CLARIFY_MEASUREMENT_SPEECH
+    if len(metrics) == 2:
+        named = f"{metrics[0]} or {metrics[1]}"
+    else:
+        named = ", ".join(metrics[:-1]) + f", or {metrics[-1]}"
+    return f"Which measurement should I check: {named}?"
 
 
 def mentioned_time_period(utterance: str) -> str | None:
@@ -344,7 +353,8 @@ def is_portal_connectivity_question(utterance: str) -> bool:
             "access bridgingcare",
         )
     )
-    return bool(asked and (connectish or "portal" in token_set or "bridgingcare" in token_set))
+    connect_verb = bool(token_set & {"able", "connect", "connected", "access", "reach"})
+    return bool(asked and (connectish or connect_verb))
 
 
 def _utterance_text(utterance: str) -> tuple[str, list[str], set[str]]:
@@ -402,9 +412,11 @@ def _conversational_intent_score(utterance: str, trigger: dict[str, Any]) -> int
     if "temperature" in token_set and "temperature" in phrases:
         score += 10
     compare_asked = bool(token_set & _COMPARE_TOKENS or "compare" in text)
+    phrase_list = [str(item).casefold() for item in (trigger.get("phrases") or [])]
+    comparison_only = bool(phrase_list) and all("compare" in phrase or "comparison" in phrase for phrase in phrase_list)
     if compare_asked and len(metrics) <= 1:
-        score += 8 if "compare" in phrases or "comparison" in phrases else 1
-    elif "compare" in phrases or "comparison" in phrases:
+        score += 8 if comparison_only or "compare" in phrases or "comparison" in phrases else 1
+    elif comparison_only:
         score -= 8
     if len(metrics) > 1:
         score += 8 if (" and " in phrases or "together" in phrases or "compare" in phrases) else 1
@@ -577,7 +589,7 @@ def select_trigger(
                 "negated": False,
                 "reason": "ambiguous",
                 "trigger": None,
-                "spokenResponse": CLARIFY_MEASUREMENT_SPEECH,
+                "spokenResponse": clarify_measurement_speech(utterance),
             }
         return {
             "matched": False,
@@ -633,6 +645,15 @@ def select_trigger(
                 ]
                 if history_hits:
                     conversational_hits = history_hits
+            mentioned_now = _mentioned_portal_metrics(tokenize(utterance))
+            if len(mentioned_now) > 1:
+                covering_now = []
+                for item in conversational_hits:
+                    phrases = " ".join(str(phrase) for phrase in (item.get("phrases") or []))
+                    if mentioned_now <= _mentioned_portal_metrics(tokenize(phrases)):
+                        covering_now.append(item)
+                if covering_now:
+                    conversational_hits = covering_now
             conversational_hits.sort(
                 key=lambda item: (
                     _conversational_intent_score(utterance, item),
@@ -679,9 +700,15 @@ def select_trigger(
                 "reason": "ambiguous",
                 "trigger": None,
                 "candidates": [item.get("name") for item in hits],
-                "spokenResponse": CLARIFY_MEASUREMENT_SPEECH,
+                "spokenResponse": clarify_measurement_speech(utterance),
             }
-        elif not conversational_hits and not symptom and any(_trigger_is_portal_information(item) for item in triggers):
+        elif (
+            information_request
+            and not display_request
+            and not conversational_hits
+            and not symptom
+            and any(_trigger_is_portal_information(item) for item in triggers)
+        ):
             return {
                 "matched": False,
                 "ambiguous": True,
@@ -689,7 +716,7 @@ def select_trigger(
                 "reason": "ambiguous",
                 "trigger": None,
                 "candidates": [item.get("name") for item in hits],
-                "spokenResponse": CLARIFY_MEASUREMENT_SPEECH,
+                "spokenResponse": clarify_measurement_speech(utterance),
             }
 
     hits.sort(
@@ -737,8 +764,8 @@ def select_trigger(
             "trigger": None,
             "candidates": [winner.get("name"), *[item.get("name") for item in rivals]],
         }
-        if information_request and not symptom:
-            result["spokenResponse"] = CLARIFY_MEASUREMENT_SPEECH
+        if information_request and not symptom and not display_request:
+            result["spokenResponse"] = clarify_measurement_speech(utterance)
         return result
     return {
         "matched": True,

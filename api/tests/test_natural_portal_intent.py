@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from careconnect_api.auth import ROLE_ROOT, hash_password, issue_token
 from careconnect_api.command_trigger import _LAST_FIRE
 from careconnect_api.command_trigger_match import (
-    CLARIFY_MEASUREMENT_SPEECH,
+    clarify_measurement_speech,
     is_health_information_request,
     is_portal_connectivity_question,
     select_trigger,
@@ -159,16 +159,76 @@ def test_ambiguous_measurement_asks_for_clarification():
     )
     assert chosen["matched"] is False
     assert chosen["ambiguous"] is True
-    assert chosen["spokenResponse"] == CLARIFY_MEASUREMENT_SPEECH
+    assert chosen["spokenResponse"] == clarify_measurement_speech("What's my heart rate and blood pressure?")
+    assert "heart rate" in chosen["spokenResponse"]
+    assert "blood pressure" in chosen["spokenResponse"]
+    assert "oxygen" not in chosen["spokenResponse"]
+    other = select_trigger(
+        "What's my steps and sleep?",
+        [_bio_watch(), *_conversational_triggers()],
+    )
+    assert other["ambiguous"] is True
+    assert "steps" in other["spokenResponse"]
+    assert "sleep" in other["spokenResponse"]
+    assert "heart rate" not in other["spokenResponse"]
 
 
 def test_connectivity_question_is_not_a_measurement_match():
     assert is_portal_connectivity_question("Are you able to connect to the portal?") is True
+    assert is_portal_connectivity_question("What did the portal say about my visit?") is False
     chosen = select_trigger(
         "Are you able to connect to the portal?",
         [_bio_watch(), *_conversational_triggers()],
     )
     assert chosen["matched"] is False
+
+
+def test_owned_unmatched_portal_trigger_does_not_hide_assigned_match():
+    owned = {
+        "id": "owned-pressure",
+        "name": "Owned blood pressure",
+        "enabled": True,
+        "matchingMethod": "keyword",
+        "phrases": ["What was my last blood pressure?"],
+        "priority": 0,
+        "libraryType": "care_wellness",
+        "commandName": "care_wellness",
+        "actions": [
+            {
+                "type": "portal_information_request",
+                "requestMode": "conversational",
+                "informationType": "latest_sensor_measurement",
+            }
+        ],
+    }
+    question = "What's my heart rate and oxygen?"
+    owned_decision = select_trigger(question, [owned])
+    assigned = select_trigger(question, _conversational_triggers())
+    assert owned_decision["matched"] is False
+    assert assigned["matched"] is True
+    assert assigned["trigger"]["name"] == "Heart rate and oxygen this week"
+    assert owned_decision.get("spokenResponse")
+
+
+def test_display_request_with_two_measurements_does_not_speak_clarification():
+    display = {
+        "id": "display-both",
+        "name": "Vitals display",
+        "enabled": True,
+        "matchingMethod": "keyword",
+        "phrases": ["show my heart rate and blood pressure on the display"],
+        "priority": 0,
+        "libraryType": "device_interaction",
+        "commandName": "nexus_show_zone",
+        "actions": [{"type": "device_command", "commandName": "nexus_show_zone"}],
+    }
+    chosen = select_trigger(
+        "Show my heart rate and blood pressure on the display.",
+        [display, *_conversational_triggers()],
+    )
+    assert chosen.get("spokenResponse") in {None, ""}
+    if chosen["matched"]:
+        assert chosen["trigger"]["name"] == "Vitals display"
 
 
 @pytest.mark.asyncio
@@ -344,6 +404,21 @@ async def test_connectivity_answers_from_status_without_a_portal_post(
     assert "not authorized" in denied["spokenResponse"]
     assert posted["count"] == 0
 
+    async def _expired_mapping(*_args, **_kwargs):
+        return None, "association_expired"
+
+    monkeypatch.setattr("careconnect_api.portal_connectivity.resolve_portal_mapping", _expired_mapping)
+    unmapped = await evaluate_conversation_turn(
+        db_session,
+        utterance="Are you able to connect to the portal?",
+        agent_id=SOLID,
+        session_id="sess-connect-map",
+        device_mac=MAC,
+    )
+    assert "mapping is not verified" in unmapped["spokenResponse"]
+    assert unmapped["portalConnectivity"]["mapped"] is False
+    assert posted["count"] == 0
+
 
 def test_conversation_prompt_forbids_false_portal_claims():
     source = (
@@ -354,5 +429,7 @@ def test_conversation_prompt_forbids_false_portal_claims():
     ).read_text()
     assert "Never claim you accessed BridgingCare or the Portal" in source
     assert "Never invent resident measurements" in source
+    assert "user_prompt = user_prompt + portal_guard" in source
+    assert "get_quick_prompt(user_prompt)" in source
     fixture = load_conversational_portal_information_fixture()
     assert any(item["name"] == "Latest heart rate" for item in fixture["triggers"])
