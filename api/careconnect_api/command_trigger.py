@@ -623,13 +623,34 @@ async def evaluate_utterance(
             and not is_display_request(utterance)
         ):
             metric = next(iter(named))
-            period = mentioned_time_period(utterance) or mentioned_time_period(str(prior.get("pendingClarification") or ""))
+            period_source = utterance if mentioned_time_period(utterance) else str(prior.get("pendingClarification") or "")
+            period = mentioned_time_period(period_source)
+            period_text = " ".join(tokenize(period_source))
             if metric == "distance":
-                utterance = "How far have I walked today?" if period == "today" else "How far have I walked?"
+                if period == "today":
+                    utterance = "How far have I walked today?"
+                elif period == "yesterday":
+                    utterance = "How far have I walked yesterday?"
+                elif period == "3d":
+                    utterance = "How far have I walked in the last three days?"
+                elif period == "14d":
+                    utterance = "How far have I walked in the last two weeks?"
+                elif "this week" in period_text:
+                    utterance = "How far have I walked this week?"
+                elif period == "7d":
+                    utterance = "How far have I walked last week?"
+                else:
+                    utterance = "How far have I walked?"
             elif period == "today":
                 utterance = f"What is my {metric} today?"
             elif period == "yesterday":
                 utterance = f"What is my {metric} yesterday?"
+            elif period == "3d":
+                utterance = f"What is my {metric} over the last three days?"
+            elif period == "14d":
+                utterance = f"What is my {metric} over the last two weeks?"
+            elif "this week" in period_text:
+                utterance = f"What is my {metric} this week?"
             elif period == "7d":
                 utterance = f"What is my {metric} last week?"
             else:

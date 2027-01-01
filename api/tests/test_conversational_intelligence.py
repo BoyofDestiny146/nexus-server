@@ -108,6 +108,7 @@ def test_ted_followups_and_signage_phrases_are_classified():
     assert is_calendar_display_request("Show the bus schedule.") is False
     assert is_calendar_display_request("Show my schedule on the TV.") is True
     assert is_ambiguous_schedule_question("Have we any appointments today?") is True
+    assert is_ambiguous_schedule_question("Have an appointment today.") is False
     assert is_contextual_followup("How am I doing okay?", allow_wellness=True) is True
     assert is_trivia_request("Don't play trivia.") is False
     assert is_trivia_request("Don't play trirevia.") is False

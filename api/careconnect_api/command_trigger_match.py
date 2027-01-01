@@ -67,6 +67,24 @@ _REFUSAL = {
 }
 
 
+def _calendar_refused(tokens: list[str]) -> bool:
+    start = None
+    for index, token in enumerate(tokens):
+        if token in {"show", "display", "calendar", "schedule", "appointment", "appointments", "meeting", "meetings"}:
+            start = index
+            break
+    if start is None:
+        return False
+    window = tokens[max(0, start - _NEGATION_WINDOW) : start]
+    joined = " ".join(window)
+    if "not sure" in joined:
+        window = [token for token in window if token not in {"not", "sure"}]
+        joined = " ".join(window)
+    if "do not" in joined:
+        return True
+    return any(token in _NEGATION for token in window)
+
+
 def _utterance_refused(tokens: list[str]) -> bool:
     joined = " ".join(tokens)
     if "do not" in joined:
@@ -501,7 +519,7 @@ def is_ambiguous_schedule_question(utterance: str) -> bool:
         return False
     asked = bool(token_set & {"what", "whats", "when", "any"})
     asked = asked or bool(token_set & {"do", "does"} and token_set & {"i", "we", "you"})
-    asked = asked or bool(tokens[:1] == ["have"] or tokens[:2] == ["do", "we"] or tokens[:2] == ["do", "i"])
+    asked = asked or bool(tokens[:2] in (["have", "i"], ["have", "we"], ["have", "you"], ["do", "we"], ["do", "i"]))
     asked = asked or (utterance or "").strip().endswith("?")
     return asked
 
@@ -794,6 +812,11 @@ def select_trigger(
                     if token in metric_tokens:
                         start = index
                         break
+                if start is None:
+                    for index, token in enumerate(tokens):
+                        if token in {"reading", "readings", "measurement", "measurements"}:
+                            start = index
+                            break
                 refused = _utterance_refused(tokens) if start is None else _contains_negation_before(tokens, start)
                 if refused:
                     negated = True
@@ -803,12 +826,12 @@ def select_trigger(
         if trigger_negated:
             continue
         if best_phrase is None and is_calendar_display_request(utterance) and _calendar_display_trigger(trigger):
-            if _utterance_refused(tokenize(utterance)):
+            if _calendar_refused(tokenize(utterance)):
                 negated = True
                 continue
             best_phrase = "calendar display request"
         if best_phrase is None and is_ambiguous_schedule_question(utterance) and _calendar_display_trigger(trigger):
-            if _utterance_refused(tokenize(utterance)):
+            if _calendar_refused(tokenize(utterance)):
                 negated = True
                 continue
             best_phrase = "calendar schedule question"
