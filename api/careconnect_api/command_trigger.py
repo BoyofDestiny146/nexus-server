@@ -640,13 +640,33 @@ async def evaluate_utterance(
                 (
                     index
                     for index, token in enumerate(tokens)
-                    if token in {"heart", "pulse", "pressure", "oxygen", "steps", "sleep", "blood", "distance", "temperature", "hrv"}
+                    if token
+                    in {
+                        "heart",
+                        "pulse",
+                        "pressure",
+                        "oxygen",
+                        "o2",
+                        "spo2",
+                        "steps",
+                        "step",
+                        "sleep",
+                        "blood",
+                        "distance",
+                        "temperature",
+                        "hrv",
+                        "activity",
+                        "briefs",
+                        "movement",
+                        "battery",
+                    }
                 ),
                 None,
             )
             if metric_at is not None and _contains_negation_before(tokens, metric_at):
-                # "No, blood pressure" chooses that measurement. "Not blood pressure" declines it.
-                choosing = tokens[:metric_at] == ["no"]
+                # A leading "no" can choose the named measurement. "Not" declines it.
+                window = tokens[:metric_at]
+                choosing = bool(window) and window[0] == "no" and "not" not in window
                 refused = not choosing
         if (
             len(named) == 1

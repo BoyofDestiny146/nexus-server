@@ -106,6 +106,14 @@ def test_ted_followups_and_signage_phrases_are_classified():
     assert is_calendar_display_request("Did you see my appointment?") is False
     assert is_ambiguous_schedule_question("Did you see my appointment?") is True
     assert is_calendar_display_request("Let me see my calendar.") is True
+    assert is_calendar_display_request("See my calendar.") is True
+    assert is_calendar_display_request("I want to see my schedule.") is True
+    this_week = resolve_followup_question(
+        "How does that compare this week?",
+        {"measurement": "bloodPressure"},
+    )
+    assert "this week" in this_week
+    assert "last week" not in this_week
     assert is_calendar_display_request("What's my medication schedule?") is False
     assert is_ambiguous_schedule_question("What's my medication schedule?") is False
     assert is_calendar_display_request("Show the bus schedule.") is False
@@ -601,6 +609,8 @@ def test_bugbot_refusal_scope_keeps_the_asked_request():
     assert select_trigger("Show my calendar. Don't.", calendar_triggers)["matched"] is False
     assert select_trigger("Show my schedule, no problem.", calendar_triggers)["matched"] is True
     assert select_trigger("Show my calendar, not sure.", calendar_triggers)["matched"] is True
+    assert select_trigger("See my calendar.", calendar_triggers)["matched"] is True
+    assert select_trigger("I want to see my schedule.", calendar_triggers)["matched"] is True
     assert select_trigger("I don't want to see my schedule.", calendar_triggers)["matched"] is False
     assert is_health_information_request("No problem, how is my heart this morning?") is True
     assert select_trigger("No problem, what's my heart rate?", heart)["matched"] is True
@@ -662,6 +672,44 @@ async def test_clarification_accepts_no_blood_pressure_and_failed_portal_keeps_t
     )
     assert len(captured) == before
     assert "120 over 80" not in (declined.get("spokenResponse") or "")
+
+    asked_choice = await evaluate_conversation_turn(
+        db_session,
+        utterance="What's my heart rate and blood pressure?",
+        agent_id=SOLID,
+        session_id="sess-clarify-choice",
+        device_mac=MAC,
+    )
+    assert "Which measurement" in (asked_choice.get("spokenResponse") or "")
+    chosen = await evaluate_conversation_turn(
+        db_session,
+        utterance="No, the blood pressure.",
+        agent_id=SOLID,
+        session_id="sess-clarify-choice",
+        device_mac=MAC,
+    )
+    assert chosen["handled"] is True
+    assert "blood pressure" in captured[-1]["question"].casefold()
+    assert "120 over 80" in (chosen.get("spokenResponse") or "")
+
+    asked_alias = await evaluate_conversation_turn(
+        db_session,
+        utterance="What's my heart rate and blood pressure?",
+        agent_id=SOLID,
+        session_id="sess-clarify-alias",
+        device_mac=MAC,
+    )
+    assert "Which measurement" in (asked_alias.get("spokenResponse") or "")
+    before_alias = len(captured)
+    declined_alias = await evaluate_conversation_turn(
+        db_session,
+        utterance="Not spo2.",
+        agent_id=SOLID,
+        session_id="sess-clarify-alias",
+        device_mac=MAC,
+    )
+    assert len(captured) == before_alias
+    assert declined_alias.get("handled") is not True or "oxygen" not in (declined_alias.get("spokenResponse") or "").casefold()
 
     trivia = await evaluate_conversation_turn(
         db_session,

@@ -542,10 +542,14 @@ def is_calendar_display_request(utterance: str) -> bool:
     text, _tokens, token_set = _utterance_text(utterance)
     if token_set & {"weather", "trivia", "trirevia"} and not _calendar_topic(token_set, text):
         return False
+    asked = bool(token_set & {"when", "what", "whats", "did", "have", "has", "can", "could", "do", "does"})
+    asked = asked or (utterance or "").strip().endswith("?")
+    see_display = "see" in token_set and not asked
     display = (
         is_display_request(utterance)
         or "let me see" in text
         or "let me look" in text
+        or see_display
     )
     if not display:
         return False

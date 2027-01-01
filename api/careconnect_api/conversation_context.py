@@ -93,6 +93,8 @@ def is_contextual_followup(utterance: str, *, allow_wellness: bool = False) -> b
         "what does that mean",
         "what about yesterday",
         "and last week",
+        "and this week",
+        "what about this week",
         "how does that compare",
         "what was my highest",
         "is that okay",
@@ -137,6 +139,7 @@ def is_contextual_followup(utterance: str, *, allow_wellness: bool = False) -> b
         "yesterday",
         "this",
         "morning",
+        "about",
     }
     # "Am I okay?" is a follow-up only when the turn already refers to "that".
     if allow_wellness or "that" in text.split():
@@ -155,7 +158,9 @@ def resolve_followup_question(utterance: str, context: dict[str, Any]) -> str:
     label = measurement_label(str(context.get("measurement") or ""))
     text = " ".join(tokenize(utterance))
     period = None
-    if "last week" in text:
+    if " this week " in f" {text} ":
+        period = "this week"
+    elif "last week" in text:
         period = "last week"
     elif "yesterday" in text:
         period = "yesterday"
@@ -166,9 +171,19 @@ def resolve_followup_question(utterance: str, context: dict[str, Any]) -> str:
             return f"What was my highest recorded {label} {period}?"
         return f"What was my highest recorded {label}?"
     if "compare" in text:
-        if period and period != "last week":
+        if period:
             return f"How does my {label} compare to {period}?"
         return f"How does my {label} compare to last week?"
+    if period == "this week":
+        if label == "walking distance":
+            return "How far have I walked this week?"
+        if "okay" in text or "good" in text or "doing" in text or "more" in text:
+            return (
+                f"Explain my recorded {label} this week. "
+                "Report only the recorded measurement and when it was taken. "
+                "Do not say whether the person is okay."
+            )
+        return f"What is my {label} this week?"
     if period == "last week":
         return f"How does my {label} compare to last week?"
     if period == "yesterday":
