@@ -112,6 +112,10 @@ test("no unbound Watchers shows empty state and disables Attach Agent submit", (
 test("selected Watcher alias is prefilled and editable", () => {
   assert.equal(watcherAliasPrefill(watcher()), "Bob");
   assert.equal(watcherAliasPrefill(watcher({ alias: null })), "");
+  assert.equal(
+    watcherAliasPrefill(watcher({ alias: null, requestedName: "Betty" })),
+    "Betty",
+  );
   assert.equal(watcherAliasPrefill(null), "");
   assert.match(modal, /watcherAliasPrefill\(next\)/);
   assert.match(modal, /htmlFor="attach-alias"/);

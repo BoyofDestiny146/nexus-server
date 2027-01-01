@@ -85,6 +85,15 @@ class AiDevice(Base):
     device_type: Mapped[str | None] = mapped_column(String(32))
     firmware_type: Mapped[str | None] = mapped_column(String(32))
     alias: Mapped[str | None] = mapped_column(String(64))
+    # Companion name suggested at commissioning. Not unique and not auth.
+    # Administrator alias, when set, remains the assigned display name.
+    requested_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Hardware category from device_registration. NULL = legacy / unknown.
+    # Do not backfill from the historical W1-A default. See migration 046.
+    device_category: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    category_locked: Mapped[int | None] = mapped_column(
+        SmallInteger, nullable=False, default=0, server_default="0"
+    )
     # Optional external device identifier from the client's own provisioning
     # system. Lets careconnect resolve a device (and its patient) by the
     # client's unique id instead of our MAC/EUI. See migration 011.

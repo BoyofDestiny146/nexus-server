@@ -51,19 +51,49 @@ export function lastConnectedAtIso(
   return t == null ? null : new Date(t).toISOString();
 }
 
+export const DEVICE_CATEGORY_OPTIONS: { value: string; label: string }[] = [
+  { value: "thirdreality", label: "Third Reality Voice Assistant" },
+  { value: "m5stack", label: "M5Stack CoreS3" },
+  { value: "sensecap", label: "SenseCAP Watcher" },
+  { value: "other", label: "Other" },
+  { value: "unknown", label: "Unknown / Legacy Device" },
+];
+
+export function deviceCategoryLabel(
+  device: Pick<DeviceRow, "deviceCategory" | "deviceCategoryLabel"> | null | undefined,
+): string {
+  const labeled = (device?.deviceCategoryLabel || "").trim();
+  if (labeled) return labeled;
+  const key = (device?.deviceCategory || "").trim().toLowerCase();
+  const match = DEVICE_CATEGORY_OPTIONS.find((opt) => opt.value === key);
+  return match ? match.label : "Unknown / Legacy Device";
+}
+
+export function companionDisplayName(
+  device: Pick<DeviceRow, "alias" | "requestedName" | "companionName"> | null | undefined,
+): string {
+  const assigned = (device?.alias || "").trim();
+  if (assigned) return assigned;
+  const companion = (device?.companionName || "").trim();
+  if (companion) return companion;
+  return (device?.requestedName || "").trim();
+}
+
 /** Dropdown label: alias — MAC — Online, omitting alias when missing. */
 export function formatWatcherOption(
-  device: Pick<DeviceRow, "alias" | "macAddress" | "lastConnectedAt">,
+  device: Pick<DeviceRow, "alias" | "requestedName" | "companionName" | "macAddress" | "lastConnectedAt">,
   now = Date.now(),
 ): string {
   const mac = (device.macAddress || "").trim() || "unknown";
   const state = isAttachWatcherOnline(device.lastConnectedAt, now) ? "Online" : "Offline";
-  const name = (device.alias || "").trim();
+  const name = companionDisplayName(device);
   return name ? `${name} — ${mac} — ${state}` : `${mac} — ${state}`;
 }
 
-export function watcherAliasPrefill(device: Pick<DeviceRow, "alias"> | null | undefined): string {
-  return (device?.alias || "").trim();
+export function watcherAliasPrefill(
+  device: Pick<DeviceRow, "alias" | "requestedName" | "companionName"> | null | undefined,
+): string {
+  return companionDisplayName(device);
 }
 
 export function canAttachWatcher(opts: {

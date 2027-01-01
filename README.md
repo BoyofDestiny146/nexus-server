@@ -194,6 +194,15 @@ migration is idempotent (`ADD COLUMN IF NOT EXISTS`). Feature rollback does
 not require dropping the column — revert the code; leftover NULLs still
 mean inherit. Verify with `api/migrations/029_device_personality.verify.sql`.
 
+Apply `api/migrations/046_device_registration.sql` to add nullable
+`ai_device.requested_name`, `ai_device.device_category`, and
+`ai_device.category_locked`. Existing rows stay unchanged; a NULL category
+displays as Unknown / Legacy Device and is not rewritten from the historical
+W1-A default. Verify with `api/migrations/046_device_registration.verify.sql`.
+The registration JSON contract is
+`docs/contracts/nexus-device-registration-1.0.md`. Do not apply this
+migration to live Nexus without a later deploy authorization.
+
 XiaoZhi resolves the session prompt via
 `GET http://api:8080/api/internal/device/{mac}/session-persona` using
 `X-Internal-Token` (same `CC_INTERNAL_TOKEN_FILE` as notify). Prefer an
