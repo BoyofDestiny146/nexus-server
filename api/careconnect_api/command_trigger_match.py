@@ -91,16 +91,27 @@ def _calendar_refused(tokens: list[str]) -> bool:
         window = tokens[max(0, index - _NEGATION_WINDOW) : index]
         if any(item in {"trivia", "trirevia", "weather", "tvio"} for item in window):
             window = []
-        if "not sure" in " ".join(window):
-            window = [item for item in window if item != "sure"]
-            # Keep an explicit "do not" even when "not sure" is also present.
-            if "do not" in " ".join(window):
-                return True
-            window = [item for item in window if item != "not"]
-        if "do not" in " ".join(window) or any(item in {"no", "not", "never"} for item in window):
+        window = _permission_filtered(window)
+        if "do not" in " ".join(window) or any(item in _REFUSAL or item in {"no", "not", "never"} for item in window):
             return True
         later = tokens[index + 1 :]
-        if "do not" in " ".join(later) or any(item in {"dont", "don't", "never", "stop", "cancel"} for item in later):
+        refusal_at = None
+        for later_index, item in enumerate(later):
+            if item in _REFUSAL or item in {"no", "not"} or (
+                item == "do" and later_index + 1 < len(later) and later[later_index + 1] == "not"
+            ):
+                refusal_at = later_index
+                break
+        if refusal_at is not None:
+            after = later[refusal_at:]
+            # A later refusal of trivia or weather does not cancel the calendar request.
+            if not any(item in {"trivia", "trirevia", "weather", "tvio"} for item in after):
+                return True
+    for index, token in enumerate(tokens):
+        if token not in {"see", "look"}:
+            continue
+        window = _permission_filtered(tokens[max(0, index - _NEGATION_WINDOW) : index])
+        if "do not" in " ".join(window) or any(item in _REFUSAL or item in {"no", "not", "never"} for item in window):
             return True
     return False
 
@@ -119,8 +130,22 @@ def _utterance_negated(tokens: list[str]) -> bool:
     return any(token in _NEGATION for token in tokens)
 
 
+def _permission_filtered(tokens: list[str]) -> list[str]:
+    """Drop polite hedges that are not refusals of the asked request."""
+    filtered: list[str] = []
+    index = 0
+    while index < len(tokens):
+        pair = tokens[index : index + 2]
+        if pair in (["no", "problem"], ["not", "sure"], ["dont", "worry"], ["don't", "worry"]):
+            index += 2
+            continue
+        filtered.append(tokens[index])
+        index += 1
+    return filtered
+
+
 def _contains_negation_before(tokens: list[str], start: int) -> bool:
-    window = tokens[max(0, start - _NEGATION_WINDOW) : start]
+    window = _permission_filtered(tokens[max(0, start - _NEGATION_WINDOW) : start])
     joined = " ".join(window)
     if "do not" in joined:
         return True
@@ -515,7 +540,7 @@ def _calendar_topic(token_set: set[str], text: str) -> bool:
 def is_calendar_display_request(utterance: str) -> bool:
     """Display calendar or schedule. A verbal appointment question is not a display request."""
     text, _tokens, token_set = _utterance_text(utterance)
-    if token_set & {"weather", "trivia", "trirevia"}:
+    if token_set & {"weather", "trivia", "trirevia"} and not _calendar_topic(token_set, text):
         return False
     asked_when = bool(token_set & {"when", "what", "whats"})
     see_display = "see" in token_set and not asked_when
@@ -535,7 +560,7 @@ def is_ambiguous_schedule_question(utterance: str) -> bool:
     if is_calendar_display_request(utterance) or is_display_request(utterance):
         return False
     text, tokens, token_set = _utterance_text(utterance)
-    if token_set & {"weather", "trivia", "trirevia"}:
+    if token_set & {"weather", "trivia", "trirevia"} and not _calendar_topic(token_set, text):
         return False
     if not _calendar_topic(token_set, text) and not (
         token_set & {"meeting", "meetings"} and not (token_set & _NON_CALENDAR_SCHEDULE)
@@ -842,9 +867,6 @@ def select_trigger(
                             start = index
                             break
                 refused = _utterance_refused(tokens) if start is None else _contains_negation_before(tokens, start)
-                if refused and start is not None and "not sure" in " ".join(tokens[max(0, start - _NEGATION_WINDOW) : start]):
-                    window = tokens[max(0, start - _NEGATION_WINDOW) : start]
-                    refused = _utterance_refused(window) or ("no" in window and "problem" not in window)
                 if refused and not is_walking_distance_request(utterance):
                     negated = True
                     trigger_negated = True

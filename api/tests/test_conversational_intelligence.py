@@ -24,7 +24,7 @@ from careconnect_api.conversation_context import (
 from careconnect_api.conversation_context import clear_conversation_context, is_contextual_followup
 from careconnect_api.conversation_triggers import evaluate_conversation_turn
 from careconnect_api.models import AiAgent, AiDevice, CcBridgingcareCompanionMap, SysUser
-from careconnect_api.portal_information_mock import reset_mock
+from careconnect_api.portal_information_mock import reset_mock, set_mock_mode
 from careconnect_api.portal_information_speech import DISTANCE_UNAVAILABLE_SPEECH
 from tests.portal_auth_helpers import enable_authorized_mock_portal
 from tests.test_conversational_continuity import _assign_live_bio_watch, _assign_live_calendar
@@ -549,3 +549,123 @@ async def test_bugbot_guards_negation_cooldown_and_distance_followup(
     assert answered["handled"] is True
     assert "blood pressure" in captured[-1]["question"].casefold()
     assert "120 over 80" in (answered.get("spokenResponse") or "")
+
+
+def test_bugbot_refusal_scope_keeps_the_asked_request():
+    calendar_triggers = [
+        {
+            "id": "cal",
+            "name": "Calendar Display",
+            "enabled": True,
+            "matchingMethod": "keyword",
+            "phrases": ["appointment", "appointments"],
+            "commandName": "nexus_show_zone",
+            "arguments": {"zone": "Calendar"},
+            "libraryType": "device_interaction",
+        },
+        {
+            "id": "trivia",
+            "name": "Trivia Game",
+            "enabled": True,
+            "matchingMethod": "keyword",
+            "phrases": ["trivia"],
+            "commandName": "nexus_show_zone",
+            "arguments": {"zone": "Trivia"},
+            "libraryType": "device_interaction",
+        },
+    ]
+    heart = [
+        {
+            "id": "hr",
+            "name": "Latest heart rate",
+            "enabled": True,
+            "matchingMethod": "keyword",
+            "phrases": ["heart rate"],
+            "libraryType": "care_wellness",
+            "actions": [
+                {
+                    "type": "portal_information_request",
+                    "requestMode": "conversational",
+                    "informationType": "latest_sensor_measurement",
+                }
+            ],
+        }
+    ]
+    mixed = select_trigger("Show my calendar. Don't play trivia.", calendar_triggers)
+    assert mixed["matched"] is True
+    assert mixed["trigger"]["arguments"]["zone"] == "Calendar"
+    assert select_trigger("Don't play trivia. Show my calendar.", calendar_triggers)["trigger"]["arguments"]["zone"] == "Calendar"
+    assert select_trigger("Show my calendar. Don't.", calendar_triggers)["matched"] is False
+    assert select_trigger("I don't want to see my schedule.", calendar_triggers)["matched"] is False
+    assert is_health_information_request("No problem, how is my heart this morning?") is True
+    assert select_trigger("No problem, what's my heart rate?", heart)["matched"] is True
+    assert select_trigger("Not sure, no, the problem is heart rate?", heart)["matched"] is False
+    assert select_trigger("Don't tell me my heart rate.", heart)["matched"] is False
+
+
+@pytest.mark.asyncio
+async def test_clarification_accepts_no_blood_pressure_and_failed_portal_keeps_trivia(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    captured: list[dict] = []
+
+    async def _capture(payload, transport=None, timeout_s=None):
+        captured.append(dict(payload))
+        from careconnect_api.portal_information_mock import mock_portal_information
+
+        return await mock_portal_information(payload)
+
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _capture)
+    await _assign_live_bio_watch(client, admin_token)
+    await _assign_live_calendar(client, admin_token)
+    await _assign_conversational(client, admin_token, SOLID)
+
+    asked = await evaluate_conversation_turn(
+        db_session,
+        utterance="What's my heart rate and blood pressure?",
+        agent_id=SOLID,
+        session_id="sess-clarify-no",
+        device_mac=MAC,
+    )
+    assert "Which measurement" in (asked.get("spokenResponse") or "")
+    answered = await evaluate_conversation_turn(
+        db_session,
+        utterance="No, blood pressure.",
+        agent_id=SOLID,
+        session_id="sess-clarify-no",
+        device_mac=MAC,
+    )
+    assert answered["handled"] is True
+    assert "blood pressure" in captured[-1]["question"].casefold()
+    assert "120 over 80" in (answered.get("spokenResponse") or "")
+
+    trivia = await evaluate_conversation_turn(
+        db_session,
+        utterance="Let's play trivia.",
+        agent_id=SOLID,
+        session_id="sess-trivia-keep",
+        device_mac=MAC,
+        dry_run=True,
+    )
+    assert trivia["matched"] is True
+    assert trivia_context_active(SOLID, "sess-trivia-keep") is True
+    set_mock_mode("unauthorized")
+    failed = await evaluate_conversation_turn(
+        db_session,
+        utterance="How is my blood pressure?",
+        agent_id=SOLID,
+        session_id="sess-trivia-keep",
+        device_mac=MAC,
+    )
+    assert failed["spokenResponse"] == "I cannot retrieve that portal information."
+    assert trivia_context_active(SOLID, "sess-trivia-keep") is True
+    tvio = await evaluate_conversation_turn(
+        db_session,
+        utterance="I want to play Tvio.",
+        agent_id=SOLID,
+        session_id="sess-trivia-keep",
+        device_mac=MAC,
+        dry_run=True,
+    )
+    assert tvio["matched"] is True
+    assert tvio["trigger"]["name"] == "Trivia Game"

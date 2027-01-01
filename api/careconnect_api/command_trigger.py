@@ -599,7 +599,7 @@ async def evaluate_utterance(
     recognized_utterance = utterance
     from .conversation_context import (
         CLARIFY_FOLLOWUP_SPEECH,
-        clear_conversation_context,
+        clear_portal_context,
         is_contextual_followup,
         load_conversation_context,
         remember_pending_clarification,
@@ -634,11 +634,6 @@ async def evaluate_utterance(
         if "distance" in tokens and "steps" not in tokens and "to" not in tokens:
             named.add("distance")
         refused = _utterance_refused(tokens)
-        if not refused:
-            for index, token in enumerate(tokens):
-                if token in {"no", "not"} and index + 1 < len(tokens) and tokens[index + 1] not in {"sure", "problem"}:
-                    refused = True
-                    break
         if (
             len(named) == 1
             and not refused
@@ -1005,7 +1000,7 @@ async def evaluate_utterance(
                 portal_result=portal_request,
             )
         elif portal_request.get("status") in {"unauthorized", "failed"}:
-            clear_conversation_context(agent_id, session_id)
+            clear_portal_context(agent_id, session_id)
         base["speak"] = bool(portal_request.get("speak")) and session_connected
         if portal_request.get("acknowledgement"):
             base["acknowledgement"] = portal_request.get("acknowledgement")
@@ -1041,9 +1036,7 @@ async def evaluate_utterance(
     ):
         remember_trivia_context(agent_id, session_id)
     if not isinstance(portal_request, dict) and agent_id and session_id:
-        from .conversation_context import _STORE
-
-        _STORE.pop((agent_id, session_id), None)
+        clear_portal_context(agent_id, session_id)
     if decision.get("continueConversation"):
         # Calendar was displayed when authorized. Spoken schedule retrieval
         # continues through Google Calendar grounding.

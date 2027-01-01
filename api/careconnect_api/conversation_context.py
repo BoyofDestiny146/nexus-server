@@ -42,6 +42,12 @@ _STORE: dict[tuple[str, str], dict[str, Any]] = {}
 _TRIVIA_STORE: dict[tuple[str, str], float] = {}
 
 
+def clear_portal_context(agent_id: str | None, session_id: str | None) -> None:
+    """Drop measurement context for one session. Trivia context stays."""
+    if agent_id and session_id:
+        _STORE.pop((agent_id, session_id), None)
+
+
 def clear_conversation_context(agent_id: str | None = None, session_id: str | None = None) -> None:
     if agent_id and session_id:
         _STORE.pop((agent_id, session_id), None)
