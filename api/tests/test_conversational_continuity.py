@@ -148,6 +148,14 @@ def test_walking_statement_and_symptom_stay_off_distance_request():
     assert is_walking_distance_request("What is the distance to the pharmacy?") is False
     assert is_contextual_followup("Am I okay?") is False
     assert is_contextual_followup("How was your day today?") is False
+    assert is_contextual_followup("What about yesterday please?") is True
+    assert is_contextual_followup("And last week too?") is True
+    assert is_contextual_followup("What was my highest then?") is True
+    assert is_contextual_followup("How is that, am I okay?") is True
+    from careconnect_api.command_trigger_match import is_calendar_display_request
+
+    assert is_calendar_display_request("Show me my calendar on the TV.") is True
+    assert is_calendar_display_request("Show me the weather schedule.") is False
     steps = select_trigger(
         "How many steps did I walk?",
         [
@@ -380,6 +388,7 @@ async def test_calendar_display_phrases_and_verbal_schedule(
         "Show me my schedule.",
         "Display my schedule, my calendar.",
         "Can you show me my schedule?",
+        "Show me my calendar on the TV.",
     ):
         hit = await evaluate_conversation_turn(
             db_session,

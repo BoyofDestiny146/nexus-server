@@ -415,7 +415,7 @@ def is_calendar_display_request(utterance: str) -> bool:
     if not is_display_request(utterance):
         return False
     _text, _tokens, token_set = _utterance_text(utterance)
-    if token_set & {"weather", "trivia", "television", "tv"}:
+    if token_set & {"weather", "trivia"}:
         return False
     text = " ".join(tokenize(utterance))
     return any(

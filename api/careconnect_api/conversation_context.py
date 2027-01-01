@@ -70,14 +70,32 @@ def is_contextual_followup(utterance: str) -> bool:
         "what was my highest",
         "is that okay",
     )
-    if not any(phrase in text for phrase in phrases):
+    matched = next((phrase for phrase in phrases if phrase in text), None)
+    if matched is None:
         return False
-    # "Am I okay?" stays ordinary conversation unless it refers to "that".
-    return "that" in set(tokenize(utterance)) or text in {
-        "what about yesterday",
-        "and last week",
-        "what was my highest",
+    leftover = text.replace(matched, " ", 1)
+    allowed = {
+        "please",
+        "thanks",
+        "then",
+        "too",
+        "also",
+        "am",
+        "i",
+        "okay",
+        "and",
+        "so",
+        "to",
+        "last",
+        "week",
+        "today",
+        "yesterday",
+        "this",
+        "morning",
     }
+    # Extra words are allowed only when they keep the same follow-up.
+    # "Am I okay?" alone is not a follow-up phrase.
+    return all(token in allowed for token in leftover.split())
 
 
 def measurement_label(metric: str | None) -> str:
