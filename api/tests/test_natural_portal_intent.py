@@ -9,7 +9,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from careconnect_api.auth import ROLE_ROOT, hash_password, issue_token
-from careconnect_api.command_trigger import _LAST_FIRE
+from careconnect_api.command_trigger import _LAST_FIRE, prefer_trigger_decision
 from careconnect_api.command_trigger_match import (
     clarify_measurement_speech,
     is_health_information_request,
@@ -208,6 +208,21 @@ def test_owned_unmatched_portal_trigger_does_not_hide_assigned_match():
     assert assigned["matched"] is True
     assert assigned["trigger"]["name"] == "Heart rate and oxygen this week"
     assert owned_decision.get("spokenResponse")
+    display_match = {
+        "matched": True,
+        "ambiguous": False,
+        "trigger": {
+            "name": "Assigned display",
+            "commandName": "nexus_show_zone",
+            "actions": [{"type": "device_command"}],
+        },
+    }
+    kept = prefer_trigger_decision(owned_decision, display_match)
+    assert kept["ambiguous"] is True
+    assert kept.get("spokenResponse")
+    portal_kept = prefer_trigger_decision(owned_decision, assigned)
+    assert portal_kept["matched"] is True
+    assert portal_kept["trigger"]["name"] == "Heart rate and oxygen this week"
 
 
 def test_display_request_with_two_measurements_does_not_speak_clarification():

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .command_trigger_match import (
     MATCH_AI_INTENT,
     MATCH_METHODS,
+    _trigger_is_portal_information,
     is_portal_connectivity_question,
     select_trigger,
 )
@@ -520,6 +521,24 @@ async def execute_revel_command(
     }
 
 
+def prefer_trigger_decision(owned_decision: dict[str, Any], assigned_decision: dict[str, Any]) -> dict[str, Any]:
+    """Owned matches and ordinary owned conflicts win. A spoken owned clarification
+    yields only to an assigned Portal trigger that can answer the question.
+    """
+    if owned_decision.get("matched") or owned_decision.get("negated"):
+        return owned_decision
+    if owned_decision.get("ambiguous") and not owned_decision.get("spokenResponse"):
+        return owned_decision
+    if owned_decision.get("ambiguous") and owned_decision.get("spokenResponse"):
+        assigned_trigger = assigned_decision.get("trigger") or {}
+        if assigned_decision.get("matched") and _trigger_is_portal_information(assigned_trigger):
+            return assigned_decision
+        return owned_decision
+    if assigned_decision.get("matched") or assigned_decision.get("ambiguous") or assigned_decision.get("negated"):
+        return assigned_decision
+    return owned_decision if owned_decision.get("reason") != "no_match" else assigned_decision
+
+
 async def evaluate_utterance(
     db: AsyncSession,
     *,
@@ -558,18 +577,7 @@ async def evaluate_utterance(
         assigned,
         allow_ai_intent=dry_run or source == "admin_test",
     )
-    if owned_decision.get("matched"):
-        decision = owned_decision
-    elif owned_decision.get("negated"):
-        decision = owned_decision
-    elif owned_decision.get("ambiguous") and not owned_decision.get("spokenResponse"):
-        decision = owned_decision
-    elif assigned_decision.get("matched"):
-        decision = assigned_decision
-    elif owned_decision.get("ambiguous"):
-        decision = owned_decision
-    else:
-        decision = assigned_decision
+    decision = prefer_trigger_decision(owned_decision, assigned_decision)
     decision = resolve_calendar_information_conflict(utterance, scoped, decision)
     base = {
         "matched": bool(decision.get("matched")),
