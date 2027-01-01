@@ -69,12 +69,25 @@ export interface ChatMessage {
 export type DeviceType = "W1-A" | "W1-B";
 export type FirmwareType = "sensecraft" | "xiaozhi";
 
+export type DeviceCategory =
+  | "thirdreality"
+  | "m5stack"
+  | "sensecap"
+  | "other"
+  | "unknown";
+
 export interface DeviceRow {
   id: string;
   macAddress: string;
   clientDeviceId: string | null; // optional external id from the client's system
   agentId: string | null;
   alias: string | null;
+  requestedName?: string | null;
+  companionName?: string | null;
+  deviceCategory?: DeviceCategory | string | null;
+  deviceCategoryLabel?: string | null;
+  categoryLocked?: boolean;
+  assigned?: boolean;
   board: string | null;
   deviceType: DeviceType | null;
   firmwareType: FirmwareType | null;

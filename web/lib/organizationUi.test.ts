@@ -93,8 +93,20 @@ test("Nexus logo remains in the sidebar header", () => {
   const shell = readFileSync(join(here, "../components/AppShell.tsx"), "utf8");
   assert.match(shell, /nexus-logo\.webp/);
   assert.match(shell, /alt="Nexus Beyond Conversation"/);
+  assert.match(shell, /clipPath/);
+  assert.match(shell, /76\.2264%/);
+  assert.match(shell, /75\.1880%/);
   assert.doesNotMatch(shell, /Local install/i);
   assert.doesNotMatch(shell, />\s*careconnect\s*</);
+});
+
+test("login page has no CareConnect background watermark", () => {
+  const login = readFileSync(join(here, "../app/login/page.tsx"), "utf8");
+  assert.doesNotMatch(login, /22vw/);
+  assert.doesNotMatch(login, /Watermark/);
+  assert.doesNotMatch(login, /local install · LAN only/i);
+  assert.match(login, /nexus-logo\.webp/);
+  assert.match(login, /careconnect\.token/);
 });
 
 test("Clients nav helpers expand, collapse, and route to existing workflows", () => {

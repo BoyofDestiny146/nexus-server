@@ -97,6 +97,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               width={1325}
               height={399}
               className="w-full h-auto"
+              style={{
+                clipPath:
+                  "polygon(0 0, 100% 0, 100% 100%, 76.2264% 100%, 76.2264% 75.1880%, 0 75.1880%)",
+              }}
               priority
               unoptimized
             />

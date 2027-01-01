@@ -74,6 +74,31 @@ async def handleHelloMessage(conn, msg_json):
         hello["features"] = server_hello_ack_features()
     await conn.websocket.send(json.dumps(hello))
     asyncio.create_task(_cc_push_saved_power_settings(conn))
+    asyncio.create_task(_cc_apply_hello_registration(conn, msg_json))
+
+
+async def _cc_apply_hello_registration(conn, msg_json):
+    """Apply optional hello device_registration after the hello reply.
+
+    Same validation and persistence as OTA check-in. Fail-open: a bad or
+    missing payload must not interrupt Delivery Acknowledgement V1 or speech.
+    Metadata is not authentication.
+    """
+    try:
+        from config.careconnect_db import ensure_watcher_device
+        from config.device_registration import registration_from_payload
+
+        mac = getattr(conn, "device_id", None) or ""
+        if not mac:
+            return
+        registration = registration_from_payload(msg_json)
+        if not registration:
+            return
+        await asyncio.to_thread(ensure_watcher_device, mac, registration)
+    except Exception as exc:
+        conn.logger.bind(tag=TAG).warning(
+            f"careconnect hello registration skipped: {exc}"
+        )
 
 
 async def _cc_push_saved_power_settings(conn):

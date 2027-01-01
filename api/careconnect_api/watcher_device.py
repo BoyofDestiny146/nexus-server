@@ -11,6 +11,8 @@ Identity rules (keep in lockstep with careconnect_db.py):
   * new rows store colon-separated uppercase for 12-byte MACs
   * reconnect updates only liveness timestamps (and heartbeat telemetry
     when explicitly passed); never agent_id / alias / client_device_id
+  * optional device_registration metadata is applied after the upsert
+    using ``device_registration.apply_registration_fields``
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .device_registration import apply_registration_fields
 from .models import AiDevice
 
 log = logging.getLogger("watcher_device")
@@ -107,12 +110,19 @@ async def ensure_watcher_device(
     fw: str | None = None,
     rssi: int | None = None,
     touch_last_connected: bool = False,
+    registration: dict | None = None,
+    firmware_fallback: str | None = None,
 ) -> AiDevice:
     """Create a minimal W1-A row or update liveness on the existing one.
 
     New rows: canonical colon MAC, W1-A/xiaozhi/sensecap_watcher, sort=0,
-    agent_id NULL.     Existing rows: agent_id, alias, client_device_id, personality_id,
+    agent_id NULL. Existing rows: agent_id, alias, client_device_id, personality_id,
     mac_address spelling, and unspecified telemetry are preserved.
+
+    Optional ``registration`` is untrusted device_registration metadata.
+    It may fill requested_name / device_category on first supply and may
+    update firmware. It never binds an agent or overwrites an administrator
+    alias or locked category. Historical W1-A defaults are not rewritten.
     """
     if not stripped_mac(mac):
         raise ValueError("mac is required")
@@ -143,13 +153,21 @@ async def ensure_watcher_device(
         dev.fw = fw
     if rssi is not None:
         dev.rssi = rssi
+    apply_registration_fields(
+        dev, registration, firmware_fallback=firmware_fallback
+    )
 
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
         # Concurrent insert of the same PK — load the winner and apply liveness.
+        db.expire_all()
         dev = await get_watcher_device(db, mac)
+        if dev is None:
+            dev = (
+                await db.execute(select(AiDevice).where(AiDevice.id == device_id_for_mac(mac)))
+            ).scalar_one_or_none()
         if dev is None:
             raise
         created = False
@@ -162,6 +180,9 @@ async def ensure_watcher_device(
             dev.fw = fw
         if rssi is not None:
             dev.rssi = rssi
+        apply_registration_fields(
+            dev, registration, firmware_fallback=firmware_fallback
+        )
         await db.commit()
 
     shown = display_mac(dev.mac_address or mac)

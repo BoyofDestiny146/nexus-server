@@ -193,11 +193,13 @@ def normalize_app_version(raw) -> Optional[str]:
     return text[:20]
 
 
-def record_ota_checkin(mac_address: str, app_version=None) -> bool:
+def record_ota_checkin(mac_address: str, app_version=None, registration=None) -> bool:
     """Store the firmware version the device already sent on OTA, and refresh
     last communication timestamps. Fail-open: never raise to the OTA path.
+
+    Optional ``registration`` is untrusted ``device_registration`` metadata.
     """
-    if not ensure_watcher_device(mac_address):
+    if not ensure_watcher_device(mac_address, registration=registration):
         return False
     version = normalize_app_version(app_version)
     now = _now_utc_naive()
@@ -238,6 +240,13 @@ def record_ota_checkin(mac_address: str, app_version=None) -> bool:
                         """,
                         (now, now, row[0]),
                     )
+                # The OTA application.version already stored above is the
+                # version the device reported. Do not let optional
+                # commissioning firmware_version replace it.
+                metadata = dict(registration or {})
+                if version:
+                    metadata.pop("firmware_version", None)
+                _apply_registration_sql(cur, row[0], metadata or None)
             return True
         finally:
             conn.close()
@@ -246,13 +255,73 @@ def record_ota_checkin(mac_address: str, app_version=None) -> bool:
         return False
 
 
-def ensure_watcher_device(mac_address: str) -> bool:
+def _apply_registration_sql(cur, device_id: str, registration=None, firmware_fallback=None) -> None:
+    """Fill empty registration fields. Fail-open if columns are absent.
+
+    Writes only the new values, and only when the stored field is still empty
+    (category also requires an unlocked row). Does not read-modify-write the
+    current alias, category, or firmware, so a concurrent administrator
+    correction or OTA version update is not overwritten. A reported firmware
+    version wins over optional commissioning firmware_version.
+    """
+    try:
+        from config.device_registration import (
+            normalize_firmware_version,
+            parse_device_registration,
+        )
+    except Exception:
+        return
+    parsed = parse_device_registration(registration) if registration else {}
+    reported = normalize_firmware_version(firmware_fallback)
+    firmware = reported or parsed.get("firmware_version")
+    suggested = parsed.get("agent_name")
+    category = parsed.get("device_category")
+    if not suggested and not category and not firmware:
+        return
+    try:
+        assignments = []
+        params = []
+        if suggested:
+            assignments.append(
+                "requested_name = CASE "
+                "WHEN requested_name IS NULL OR requested_name = '' THEN %s "
+                "ELSE requested_name END"
+            )
+            params.append(suggested)
+        if category:
+            assignments.append(
+                "device_category = CASE "
+                "WHEN (category_locked IS NULL OR category_locked = 0) "
+                "AND (device_category IS NULL OR device_category = '') THEN %s "
+                "ELSE device_category END"
+            )
+            params.append(category)
+        if firmware:
+            assignments.append("app_version = %s")
+            params.append(firmware)
+        params.append(device_id)
+        cur.execute(
+            "UPDATE ai_device SET " + ", ".join(assignments) + " WHERE id = %s",
+            tuple(params),
+        )
+    except Exception as e:
+        log.warning(
+            "careconnect_db registration metadata skipped id=%s: %s", device_id, e
+        )
+
+
+def ensure_watcher_device(mac_address: str, registration=None) -> bool:
     """Upsert a W1-A SenseCAP Watcher into ``ai_device`` on WebSocket connect.
 
     Mirrors ``api/careconnect_api/watcher_device.py:ensure_watcher_device``:
     create a minimal unbound row if the MAC is new; otherwise only refresh
     ``last_connected_at`` and ``last_seen``. Never binds ``agent_id``, never
     overwrites alias / client_device_id / telemetry.
+
+    Optional ``registration`` is untrusted device_registration metadata.
+    Historical W1-A / sensecap_watcher defaults are preserved on insert so
+    existing attach and heartbeat tests keep working. Category is stored
+    separately and is not inferred from that default.
 
     ``ai_device.id`` is always ``watcher-<stripped-hex>`` so colon and
     stripped spellings collide on the primary key if two connects race.
@@ -287,6 +356,7 @@ def ensure_watcher_device(mac_address: str) -> bool:
                         (device_id,),
                     )
                     row = cur.fetchone()
+                ensured_id = None
                 if row:
                     cur.execute(
                         """
@@ -297,6 +367,7 @@ def ensure_watcher_device(mac_address: str) -> bool:
                         """,
                         (now, now, row[0]),
                     )
+                    ensured_id = row[0]
                     log.info("watcher updated mac=%s", shown)
                 else:
                     try:
@@ -317,6 +388,7 @@ def ensure_watcher_device(mac_address: str) -> bool:
                                 now,
                             ),
                         )
+                        ensured_id = device_id
                         log.info("watcher registered mac=%s", shown)
                     except pymysql.err.IntegrityError:
                         # Concurrent insert of the same PK — treat as update.
@@ -329,7 +401,10 @@ def ensure_watcher_device(mac_address: str) -> bool:
                             """,
                             (now, now, device_id),
                         )
+                        ensured_id = device_id
                         log.info("watcher updated mac=%s", shown)
+                if ensured_id and registration:
+                    _apply_registration_sql(cur, ensured_id, registration)
             return True
         finally:
             conn.close()

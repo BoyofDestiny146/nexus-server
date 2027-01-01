@@ -23,6 +23,13 @@ from ..auth import CurrentUser, get_current_user, require_root
 from ..db import get_db
 from ..envelope import APIException
 from ..device_personality import assign_device_personality, assignment_view
+from ..device_registration import (
+    DEVICE_CATEGORIES,
+    category_label,
+    display_companion_name,
+    normalize_agent_name,
+    normalize_category,
+)
 from ..models import AiAgent, AiDevice
 from ..rbac import assert_can_access_agent
 from ..watcher_device import get_watcher_device
@@ -69,6 +76,14 @@ def _device_row(
         "clientDeviceId": dev.client_device_id,
         "agentId": dev.agent_id,
         "alias": dev.alias,
+        "requestedName": getattr(dev, "requested_name", None),
+        "companionName": display_companion_name(
+            dev.alias, getattr(dev, "requested_name", None)
+        ),
+        "deviceCategory": getattr(dev, "device_category", None),
+        "deviceCategoryLabel": category_label(getattr(dev, "device_category", None)),
+        "categoryLocked": bool(getattr(dev, "category_locked", 0) or 0),
+        "assigned": bool(dev.agent_id),
         "board": dev.board,
         "deviceType": dev.device_type,
         "firmwareType": dev.firmware_type,
@@ -201,6 +216,63 @@ async def set_device_client_id(
     return _device_row(dev)
 
 
+class DeviceIdentityUpdate(BaseModel):
+    alias: str | None = Field(None, max_length=64)
+    deviceCategory: str | None = Field(None, max_length=32)
+
+
+@router.patch("/admin/device/{device_id}/identity", response_model=None)
+async def set_device_identity(
+    device_id: str,
+    payload: DeviceIdentityUpdate,
+    user: CurrentUser = Depends(require_root),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Administrator correction of companion display name and hardware category.
+
+    ``alias`` is the assigned display name and is preserved across later
+    device check-ins. Setting ``deviceCategory`` locks the category so
+    registration metadata cannot silently change it. Does not bind an
+    agent or grant Portal capabilities.
+    """
+    dev = (
+        await db.execute(select(AiDevice).where(AiDevice.id == device_id))
+    ).scalar_one_or_none()
+    if dev is None:
+        raise APIException(404, f"device {device_id} not found")
+
+    if payload.alias is not None:
+        raw = payload.alias.strip()
+        current = (dev.alias or "").strip()
+        if raw != current:
+            if raw:
+                name = normalize_agent_name(raw)
+                if name is None:
+                    raise APIException(400, "invalid device name")
+                dev.alias = name
+            else:
+                dev.alias = None
+
+    if payload.deviceCategory is not None:
+        category = normalize_category(payload.deviceCategory)
+        if category is None:
+            raise APIException(
+                400,
+                "invalid device category",
+                data={"supported": sorted(DEVICE_CATEGORIES)},
+            )
+        current_category = (dev.device_category or "").strip()
+        if category != current_category or not dev.category_locked:
+            dev.device_category = category
+            dev.category_locked = 1
+
+    dev.updater = user.id
+    dev.update_date = func.now()
+    await db.commit()
+    await db.refresh(dev)
+    return _device_row(dev)
+
+
 # ---------- 1d. GET /device/unbound — Watchers not bound to any client ----------
 
 @router.get("/device/unbound", response_model=None)
@@ -235,12 +307,15 @@ async def list_all_devices(
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=200),
     keywords: str | None = Query(None),
+    category: str | None = Query(None),
     _user: CurrentUser = Depends(require_root),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Root-only paged list across every device. `keywords` filters by
-    mac_address LIKE OR alias LIKE. Each row is augmented with the bound
-    agent's display name via a left join on ai_agent."""
+    mac_address LIKE OR alias LIKE OR requested_name LIKE. `category`
+    filters stored hardware category. NULL historical categories match
+    ``unknown``. Each row is augmented with the bound agent's display name
+    via a left join on ai_agent."""
     base = select(AiDevice, AiAgent.agent_name).select_from(AiDevice).outerjoin(
         AiAgent, AiAgent.id == AiDevice.agent_id
     )
@@ -248,9 +323,34 @@ async def list_all_devices(
 
     if keywords:
         like = f"%{keywords}%"
-        cond = or_(AiDevice.mac_address.like(like), AiDevice.alias.like(like))
+        cond = or_(
+            AiDevice.mac_address.like(like),
+            AiDevice.alias.like(like),
+            AiDevice.requested_name.like(like),
+        )
         base = base.where(cond)
         count_base = count_base.where(cond)
+
+    category_key = None
+    if category and category.strip():
+        category_key = normalize_category(category)
+        if category_key is None:
+            raise APIException(
+                400,
+                "invalid device category",
+                data={"supported": sorted(DEVICE_CATEGORIES)},
+            )
+    if category_key == "unknown":
+        unknown_cond = or_(
+            AiDevice.device_category.is_(None),
+            AiDevice.device_category == "",
+            AiDevice.device_category == "unknown",
+        )
+        base = base.where(unknown_cond)
+        count_base = count_base.where(unknown_cond)
+    elif category_key:
+        base = base.where(AiDevice.device_category == category_key)
+        count_base = count_base.where(AiDevice.device_category == category_key)
 
     total = (await db.execute(count_base)).scalar_one()
 

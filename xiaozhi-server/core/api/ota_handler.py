@@ -173,10 +173,12 @@ class OTAHandler(BaseHandler):
             # hiccup cannot block websocket/MQTT config delivery.
             try:
                 from config.careconnect_db import record_ota_checkin
+                from config.device_registration import registration_from_payload
 
                 application = data_json.get("application") if isinstance(data_json, dict) else None
                 version = application.get("version") if isinstance(application, dict) else None
-                record_ota_checkin(device_id, version)
+                registration = registration_from_payload(data_json)
+                record_ota_checkin(device_id, version, registration=registration or None)
             except Exception as persist_exc:
                 self.logger.bind(tag=TAG).warning(
                     f"OTA version persist failed (non-fatal): {persist_exc}"

@@ -434,6 +434,9 @@ class ConnectionHandler:
             from config.careconnect_db import ensure_watcher_device
 
             ensure_watcher_device(self.device_id or "")
+            # Optional device_registration arrives later on hello / OTA and
+            # uses the same persist path. Connect-time upsert stays MAC-only
+            # so legacy firmware keeps registering.
         except Exception as e:
             self.logger.bind(tag=TAG).warning(
                 f"careconnect watcher register failed (non-fatal): {e}"
