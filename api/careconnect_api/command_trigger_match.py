@@ -39,7 +39,14 @@ _NEGATION_WINDOW = 6
 
 def tokenize(text: str | None) -> list[str]:
     normalized = normalize_phrase(text)
-    return normalized.split() if normalized else []
+    tokens = normalized.split() if normalized else []
+    cleaned: list[str] = []
+    for token in tokens:
+        if token.endswith("'s") and len(token) > 2:
+            cleaned.append(token[:-2])
+        else:
+            cleaned.append(token)
+    return cleaned
 
 
 def _contains_negation_before(tokens: list[str], start: int) -> bool:
@@ -155,7 +162,7 @@ _PORTAL_ALIASES: dict[str, tuple[str, ...]] = {
 # even when only one assigned trigger phrase matched.
 _PORTAL_METRIC_GROUPS: tuple[tuple[str, tuple[tuple[str, ...], ...]], ...] = (
     ("hrv", (("heart", "rate", "variability"), ("hrv",))),
-    ("heart rate", (("heart", "rate"), ("pulse",))),
+    ("heart rate", (("heart", "rate"), ("pulse",), ("heart",))),
     ("blood oxygen", (("blood", "oxygen"), ("oxygen",), ("o2",), ("spo2",))),
     ("blood pressure", (("blood", "pressure"),)),
     ("skin temperature", (("skin", "temperature"),)),
@@ -186,7 +193,9 @@ def _trigger_is_conversational_portal(trigger: dict[str, Any]) -> bool:
 
 
 def _trigger_is_portal_information(trigger: dict[str, Any]) -> bool:
-    return any(action.get("type") == "portal_information_request" for action in _trigger_actions(trigger))
+    if any(action.get("type") == "portal_information_request" for action in _trigger_actions(trigger)):
+        return True
+    return str(trigger.get("commandName") or "") == "portal_information_request"
 
 
 def _trigger_is_care_report(trigger: dict[str, Any]) -> bool:
@@ -266,6 +275,76 @@ _SYMPTOM_TOKENS = {
 _CAREGIVER_TOKENS = {"caregiver", "caregivers"}
 _HISTORY_TOKENS = {"week", "weeks", "days", "yesterday", "today", "history", "historical", "changed", "been"}
 _COMPARE_TOKENS = {"compare", "comparison", "versus", "vs"}
+_PERIOD_PHRASES = (
+    "right now",
+    "this morning",
+    "this afternoon",
+    "this evening",
+    "last three days",
+    "last 3 days",
+    "last week",
+    "last two weeks",
+    "last 2 weeks",
+    "past week",
+    "past two weeks",
+)
+CLARIFY_MEASUREMENT_SPEECH = (
+    "Which measurement should I check: heart rate, blood pressure, or oxygen?"
+)
+
+
+def mentioned_time_period(utterance: str) -> str | None:
+    text, _tokens, token_set = _utterance_text(utterance)
+    if "last two weeks" in text or "last 2 weeks" in text or "past two weeks" in text:
+        return "14d"
+    if "last three days" in text or "last 3 days" in text:
+        return "3d"
+    if "last week" in text or "past week" in text or "this week" in text:
+        return "7d"
+    if "yesterday" in token_set:
+        return "yesterday"
+    if "today" in token_set or "this morning" in text or "this afternoon" in text or "this evening" in text:
+        return "today"
+    if "right now" in text or "currently" in token_set or "current" in token_set:
+        return "latest"
+    return None
+
+
+def is_historical_measurement_request(utterance: str) -> bool:
+    period = mentioned_time_period(utterance)
+    if period in {"7d", "14d", "3d", "yesterday"}:
+        return True
+    _text, _tokens, token_set = _utterance_text(utterance)
+    return bool(token_set & {"week", "weeks", "yesterday", "history", "historical", "changed", "been"})
+
+
+def prefers_history_trigger(utterance: str) -> bool:
+    """Prefer week and history triggers. Yesterday and today stay on the latest trigger."""
+    period = mentioned_time_period(utterance)
+    if period in {"7d", "14d"}:
+        return True
+    _text, _tokens, token_set = _utterance_text(utterance)
+    return bool(token_set & {"week", "weeks", "history", "historical", "changed", "been", "lately"})
+
+
+def is_portal_connectivity_question(utterance: str) -> bool:
+    text, _tokens, token_set = _utterance_text(utterance)
+    if "portal" not in token_set and "bridgingcare" not in token_set:
+        return False
+    asked = bool(token_set & _INFO_TOKENS) or (utterance or "").strip().endswith("?")
+    asked = asked or any(word in token_set for word in {"able", "can", "could", "access", "connect", "connected"})
+    connectish = any(
+        phrase in text
+        for phrase in (
+            "connect to the portal",
+            "access the portal",
+            "reach the portal",
+            "portal access",
+            "connect to bridgingcare",
+            "access bridgingcare",
+        )
+    )
+    return bool(asked and (connectish or "portal" in token_set or "bridgingcare" in token_set))
 
 
 def _utterance_text(utterance: str) -> tuple[str, list[str], set[str]]:
@@ -295,6 +374,8 @@ def is_health_information_request(utterance: str) -> bool:
         return False
     asked = bool(token_set & _INFO_TOKENS) or any(phrase in text for phrase in _INFO_PHRASES)
     asked = asked or (utterance or "").strip().endswith("?")
+    asked = asked or bool(mentioned_time_period(utterance))
+    asked = asked or any(phrase in text for phrase in _PERIOD_PHRASES)
     if is_symptom_statement(utterance) and not asked:
         return False
     return asked
@@ -320,15 +401,19 @@ def _conversational_intent_score(utterance: str, trigger: dict[str, Any]) -> int
             score -= 5
     if "temperature" in token_set and "temperature" in phrases:
         score += 10
-    if (token_set & _COMPARE_TOKENS or "compare" in text) and len(metrics) <= 1:
+    compare_asked = bool(token_set & _COMPARE_TOKENS or "compare" in text)
+    if compare_asked and len(metrics) <= 1:
         score += 8 if "compare" in phrases or "comparison" in phrases else 1
+    elif "compare" in phrases or "comparison" in phrases:
+        score -= 8
     if len(metrics) > 1:
         score += 8 if (" and " in phrases or "together" in phrases or "compare" in phrases) else 1
     elif " and " in phrases or "together" in phrases:
         score -= 4
-    if token_set & _HISTORY_TOKENS or "two weeks" in text or "this week" in text:
-        score += 6 if any(word in phrases for word in ("week", "weeks", "changed", "history")) else 1
-    if not (token_set & _HISTORY_TOKENS) and len(metrics) <= 1 and not (token_set & _COMPARE_TOKENS):
+    week_history = prefers_history_trigger(utterance)
+    if week_history:
+        score += 6 if any(word in phrases for word in ("week", "weeks", "changed", "history", "lately")) else 1
+    if not week_history and len(metrics) <= 1 and not compare_asked:
         score += 4 if not any(word in phrases for word in ("week", "compare", "together")) else 0
     return score
 
@@ -348,13 +433,18 @@ def conversational_natural_phrase(utterance: str, trigger: dict[str, Any]) -> st
         return None
     if info_type and info_type != "latest_sensor_measurement":
         return None
-    extra_health = bool(token_set & {"temperature", "hrv", "steps", "sleep", "activity", "pulse", "pressure"})
+    extra_health = bool(token_set & {"temperature", "hrv", "steps", "sleep", "activity", "pulse", "pressure", "heart"})
     if (
         not _mentioned_portal_metrics(tokens)
         and "reading" not in token_set
         and "readings" not in token_set
         and not extra_health
     ):
+        return None
+    metrics = _mentioned_portal_metrics(tokens)
+    phrases = " ".join(str(item) for item in (trigger.get("phrases") or [])).casefold()
+    phrase_metrics = _mentioned_portal_metrics(tokenize(phrases))
+    if metrics and phrase_metrics and not (metrics & phrase_metrics):
         return None
     return "natural information request"
 
@@ -470,6 +560,25 @@ def select_trigger(
         )
 
     if not hits:
+        portal_candidates = [item for item in triggers if _trigger_is_portal_information(item)]
+        if (
+            portal_candidates
+            and not negated
+            and is_health_information_request(utterance)
+            and not is_symptom_statement(utterance)
+            and (
+                len(_mentioned_portal_metrics(tokenize(utterance))) > 1
+                or bool({"reading", "readings", "measurement", "measurements"} & set(tokenize(utterance)))
+            )
+        ):
+            return {
+                "matched": False,
+                "ambiguous": True,
+                "negated": False,
+                "reason": "ambiguous",
+                "trigger": None,
+                "spokenResponse": CLARIFY_MEASUREMENT_SPEECH,
+            }
         return {
             "matched": False,
             "ambiguous": False,
@@ -513,6 +622,17 @@ def select_trigger(
         if configured_hits:
             conversational_hits = configured_hits
         if conversational_hits:
+            if prefers_history_trigger(utterance):
+                history_hits = [
+                    item
+                    for item in conversational_hits
+                    if any(
+                        word in " ".join(str(phrase) for phrase in (item.get("phrases") or [])).casefold()
+                        for word in ("week", "weeks", "changed", "history", "lately")
+                    )
+                ]
+                if history_hits:
+                    conversational_hits = history_hits
             conversational_hits.sort(
                 key=lambda item: (
                     _conversational_intent_score(utterance, item),
@@ -540,11 +660,18 @@ def select_trigger(
                 "trigger": None,
             }
 
-    if len(_mentioned_portal_metrics(tokenize(utterance))) > 1:
+    mentioned = _mentioned_portal_metrics(tokenize(utterance))
+    if len(mentioned) > 1:
         conversational_hits = [item for item in hits if _trigger_is_conversational_portal(item)]
-        if conversational_hits:
-            hits = conversational_hits
-        elif information_request and not symptom:
+        covering = []
+        for item in conversational_hits:
+            phrases = " ".join(str(phrase) for phrase in (item.get("phrases") or []))
+            covered = _mentioned_portal_metrics(tokenize(phrases))
+            if mentioned <= covered:
+                covering.append(item)
+        if covering:
+            hits = covering
+        elif information_request and not symptom and any(_trigger_is_portal_information(item) for item in triggers):
             return {
                 "matched": False,
                 "ambiguous": True,
@@ -552,8 +679,9 @@ def select_trigger(
                 "reason": "ambiguous",
                 "trigger": None,
                 "candidates": [item.get("name") for item in hits],
+                "spokenResponse": CLARIFY_MEASUREMENT_SPEECH,
             }
-        elif not conversational_hits and not symptom:
+        elif not conversational_hits and not symptom and any(_trigger_is_portal_information(item) for item in triggers):
             return {
                 "matched": False,
                 "ambiguous": True,
@@ -561,6 +689,7 @@ def select_trigger(
                 "reason": "ambiguous",
                 "trigger": None,
                 "candidates": [item.get("name") for item in hits],
+                "spokenResponse": CLARIFY_MEASUREMENT_SPEECH,
             }
 
     hits.sort(
@@ -600,7 +729,7 @@ def select_trigger(
         )
     ]
     if rivals:
-        return {
+        result = {
             "matched": False,
             "ambiguous": True,
             "negated": False,
@@ -608,6 +737,9 @@ def select_trigger(
             "trigger": None,
             "candidates": [winner.get("name"), *[item.get("name") for item in rivals]],
         }
+        if information_request and not symptom:
+            result["spokenResponse"] = CLARIFY_MEASUREMENT_SPEECH
+        return result
     return {
         "matched": True,
         "ambiguous": False,

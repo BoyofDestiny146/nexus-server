@@ -10,7 +10,12 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .command_trigger_match import MATCH_AI_INTENT, MATCH_METHODS, select_trigger
+from .command_trigger_match import (
+    MATCH_AI_INTENT,
+    MATCH_METHODS,
+    is_portal_connectivity_question,
+    select_trigger,
+)
 from .models import CcCommandApproved, CcCommandTrigger, CcCommandTriggerHistory
 from .revel_nexus import (
     ASHLEY_TOOLS,
@@ -580,11 +585,34 @@ async def evaluate_utterance(
     }
     trigger = decision.get("trigger")
     if not trigger:
+        if decision.get("ambiguous") and decision.get("spokenResponse"):
+            base["handled"] = True
+            base["ambiguous"] = True
+            base["reason"] = decision.get("reason") or "ambiguous"
+            base["spokenResponse"] = decision.get("spokenResponse")
+            return base
         if decision.get("handled") and decision.get("spokenResponse"):
             base["handled"] = True
             base["ambiguous"] = True
             base["reason"] = decision.get("reason") or "ambiguous"
             base["spokenResponse"] = decision.get("spokenResponse")
+            return base
+        if is_portal_connectivity_question(utterance):
+            from .portal_connectivity import portal_connectivity_status
+
+            status = await portal_connectivity_status(db, agent_id)
+            base["handled"] = True
+            base["reason"] = "portal_connectivity"
+            base["spokenResponse"] = status["spokenResponse"]
+            base["portalConnectivity"] = {
+                "authorized": status["authorized"],
+                "mapped": status["mapped"],
+                "configured": status["configured"],
+                "administratorEnabled": status["administratorEnabled"],
+                "interlockEnabled": status["interlockEnabled"],
+                "runtimeEnabled": status["runtimeEnabled"],
+                "retrieved": False,
+            }
         return base
 
     base.update(
