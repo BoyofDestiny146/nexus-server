@@ -446,8 +446,6 @@ def _cooldown_hit(
     if conversational and utterance and previous and utterance.strip() != previous:
         return False
     previous_recognized = _LAST_RECOGNIZED.get(key)
-    if conversational and recognized and previous_recognized and recognized.strip() != previous_recognized:
-        return False
     return True
 
 
@@ -634,6 +632,9 @@ async def evaluate_utterance(
         named = _mentioned_portal_metrics(tokens) - {"caregivers"}
         if "distance" in tokens and "steps" not in tokens and "to" not in tokens:
             named.add("distance")
+        pending_text = " ".join(tokenize(str(prior.get("pendingClarification") or "")))
+        if not named and "pressure" in tokens and "blood pressure" in pending_text:
+            named.add("blood pressure")
         refused = _utterance_refused(tokens)
         if not refused and len(named) == 1:
             metric_at = next(
@@ -652,6 +653,7 @@ async def evaluate_utterance(
                         "step",
                         "sleep",
                         "blood",
+                        "pressure",
                         "distance",
                         "temperature",
                         "hrv",

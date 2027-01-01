@@ -92,6 +92,7 @@ def is_contextual_followup(utterance: str, *, allow_wellness: bool = False) -> b
         "is that better",
         "what does that mean",
         "what about yesterday",
+        "what about last week",
         "and last week",
         "and this week",
         "what about this week",
@@ -177,6 +178,10 @@ def resolve_followup_question(utterance: str, context: dict[str, Any]) -> str:
             return f"How does my {label} compare to {period}?"
         return f"How does my {label} compare to last week?"
     if "better" in text:
+        if period == "last week":
+            return f"How does my {label} compare to last week?"
+        if period == "yesterday":
+            return f"What was my {label} yesterday?"
         if period:
             return (
                 f"Is my recorded {label} {period} better than the earlier recorded {label}? "

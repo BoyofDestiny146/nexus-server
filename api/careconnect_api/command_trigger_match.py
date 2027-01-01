@@ -72,25 +72,37 @@ def _calendar_refused(tokens: list[str]) -> bool:
     refuse_phrases = (
         "don't show",
         "don't display",
-        "don't tell",
         "don't open",
         "dont show",
         "dont display",
-        "dont tell",
         "do not show",
         "do not display",
-        "do not tell",
         "never show",
         "stop showing",
+        "don't see",
+        "dont see",
+        "do not see",
     )
     if any(phrase in joined for phrase in refuse_phrases):
         return True
+    tell_at = None
+    for index, token in enumerate(tokens):
+        if token == "tell" and index > 0 and tokens[index - 1] in {"don't", "dont", "not"}:
+            tell_at = index
+            break
+        if token == "tell" and index > 1 and tokens[index - 2 : index] == ["do", "not"]:
+            tell_at = index
+            break
+    if tell_at is not None:
+        after = tokens[tell_at + 1 :]
+        cut = next((i for i, item in enumerate(after) if item in {"trivia", "trirevia", "weather", "tvio", "show", "display"}), len(after))
+        told = set(after[:cut])
+        if told & {"calendar", "schedule", "appointment", "appointments"}:
+            return True
     for index, token in enumerate(tokens):
         if token not in {"show", "display", "open", "put"}:
             continue
-        window = tokens[max(0, index - _NEGATION_WINDOW) : index]
-        if any(item in {"trivia", "trirevia", "weather", "tvio"} for item in window):
-            window = []
+        window = _window_after_other_topic(tokens[max(0, index - _NEGATION_WINDOW) : index])
         window = _permission_filtered(window)
         if "do not" in " ".join(window) or any(item in _REFUSAL or item in {"no", "not", "never"} for item in window):
             return True
@@ -110,12 +122,22 @@ def _calendar_refused(tokens: list[str]) -> bool:
     for index, token in enumerate(tokens):
         if token not in {"see", "look"}:
             continue
-        window = tokens[max(0, index - _NEGATION_WINDOW) : index]
-        if any(item in {"trivia", "trirevia", "weather", "tvio"} for item in window):
-            window = []
+        window = _window_after_other_topic(tokens[max(0, index - _NEGATION_WINDOW) : index])
         window = _permission_filtered(window)
         if "do not" in " ".join(window) or any(item in _REFUSAL or item in {"no", "not", "never"} for item in window):
             return True
+        later = _permission_filtered(tokens[index + 1 :])
+        refusal_at = None
+        for later_index, item in enumerate(later):
+            if item in _REFUSAL or item in {"no", "not"} or (
+                item == "do" and later_index + 1 < len(later) and later[later_index + 1] == "not"
+            ):
+                refusal_at = later_index
+                break
+        if refusal_at is not None:
+            after = later[refusal_at:]
+            if not any(item in {"trivia", "trirevia", "weather", "tvio"} for item in after):
+                return True
     return False
 
 
@@ -133,13 +155,29 @@ def _utterance_negated(tokens: list[str]) -> bool:
     return any(token in _NEGATION for token in tokens)
 
 
+def _window_after_other_topic(window: list[str]) -> list[str]:
+    last = None
+    for index, item in enumerate(window):
+        if item in {"trivia", "trirevia", "weather", "tvio"}:
+            last = index
+    if last is None:
+        return window
+    return window[last + 1 :]
+
+
 def _permission_filtered(tokens: list[str]) -> list[str]:
     """Drop polite hedges that are not refusals of the asked request."""
     filtered: list[str] = []
     index = 0
     while index < len(tokens):
         pair = tokens[index : index + 2]
-        if pair in (["no", "problem"], ["not", "sure"], ["dont", "worry"], ["don't", "worry"]):
+        if pair in (
+            ["no", "problem"],
+            ["no", "worries"],
+            ["not", "sure"],
+            ["dont", "worry"],
+            ["don't", "worry"],
+        ):
             index += 2
             continue
         filtered.append(tokens[index])
@@ -552,6 +590,10 @@ def is_calendar_display_request(utterance: str) -> bool:
         or "see the calendar" in text
         or "see my schedule" in text
         or "see the schedule" in text
+        or "see today schedule" in text
+        or "see todays schedule" in text
+        or "see today calendar" in text
+        or "see todays calendar" in text
         or "want to see" in text
         or "like to see" in text
     )

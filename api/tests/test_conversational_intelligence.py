@@ -689,6 +689,7 @@ async def test_clarification_accepts_no_blood_pressure_and_failed_portal_keeps_t
     assert len(captured) == before
     assert "120 over 80" not in (declined.get("spokenResponse") or "")
 
+    _LAST_FIRE.clear()
     asked_choice = await evaluate_conversation_turn(
         db_session,
         utterance="What's my heart rate and blood pressure?",
