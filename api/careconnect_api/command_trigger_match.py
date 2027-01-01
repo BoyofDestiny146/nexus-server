@@ -94,7 +94,7 @@ def _calendar_refused(tokens: list[str]) -> bool:
         window = _permission_filtered(window)
         if "do not" in " ".join(window) or any(item in _REFUSAL or item in {"no", "not", "never"} for item in window):
             return True
-        later = tokens[index + 1 :]
+        later = _permission_filtered(tokens[index + 1 :])
         refusal_at = None
         for later_index, item in enumerate(later):
             if item in _REFUSAL or item in {"no", "not"} or (
@@ -542,13 +542,10 @@ def is_calendar_display_request(utterance: str) -> bool:
     text, _tokens, token_set = _utterance_text(utterance)
     if token_set & {"weather", "trivia", "trirevia"} and not _calendar_topic(token_set, text):
         return False
-    asked_when = bool(token_set & {"when", "what", "whats"})
-    see_display = "see" in token_set and not asked_when
     display = (
         is_display_request(utterance)
         or "let me see" in text
         or "let me look" in text
-        or see_display
     )
     if not display:
         return False

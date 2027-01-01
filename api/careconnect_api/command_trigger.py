@@ -626,6 +626,7 @@ async def evaluate_utterance(
             is_display_request,
             is_symptom_statement,
             mentioned_time_period,
+            _contains_negation_before,
             _utterance_refused,
         )
 
@@ -634,6 +635,19 @@ async def evaluate_utterance(
         if "distance" in tokens and "steps" not in tokens and "to" not in tokens:
             named.add("distance")
         refused = _utterance_refused(tokens)
+        if not refused and len(named) == 1:
+            metric_at = next(
+                (
+                    index
+                    for index, token in enumerate(tokens)
+                    if token in {"heart", "pulse", "pressure", "oxygen", "steps", "sleep", "blood", "distance", "temperature", "hrv"}
+                ),
+                None,
+            )
+            if metric_at is not None and _contains_negation_before(tokens, metric_at):
+                # "No, blood pressure" chooses that measurement. "Not blood pressure" declines it.
+                choosing = tokens[:metric_at] == ["no"]
+                refused = not choosing
         if (
             len(named) == 1
             and not refused
@@ -999,7 +1013,9 @@ async def evaluate_utterance(
                 spoken=str(portal_request.get("message") or ""),
                 portal_result=portal_request,
             )
-        elif portal_request.get("status") in {"unauthorized", "failed"}:
+        else:
+            # A failed or incomplete retrieval must not leave the previous measurement
+            # available for a later follow-up.
             clear_portal_context(agent_id, session_id)
         base["speak"] = bool(portal_request.get("speak")) and session_connected
         if portal_request.get("acknowledgement"):
