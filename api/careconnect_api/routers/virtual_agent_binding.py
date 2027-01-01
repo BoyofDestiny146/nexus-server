@@ -297,6 +297,9 @@ async def unbind_virtual_agent(
     await assert_can_access_agent(db, user, client_id)
     row = await _require_binding(db, client_id, virtual_agent_id)
     await db.delete(row)
+    from ..private_knowledge import revoke_agent_authorization, virtual_agent_key
+
+    await revoke_agent_authorization(db, virtual_agent_key(virtual_agent_id))
     await db.commit()
     return {
         "clientId": client_id,

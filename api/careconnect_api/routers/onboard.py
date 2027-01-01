@@ -356,6 +356,10 @@ async def onboard_agent(
                     if existing.agent_id and existing.agent_id != agent_id
                     else None
                 )
+                if previous_agent_id:
+                    from ..private_knowledge import revoke_agent_authorization, solid_agent_key
+
+                    await revoke_agent_authorization(db, solid_agent_key(existing.id))
                 existing.agent_id = agent_id
                 if payload.deviceAlias:
                     existing.alias = payload.deviceAlias
@@ -472,6 +476,10 @@ async def attach_device(
             if existing.agent_id:
                 await assert_can_access_agent(db, user, existing.agent_id)
             previous_agent_id = existing.agent_id
+            if previous_agent_id and previous_agent_id != payload.agentId:
+                from ..private_knowledge import revoke_agent_authorization, solid_agent_key
+
+                await revoke_agent_authorization(db, solid_agent_key(existing.id))
             existing.agent_id = payload.agentId
             if payload.alias is not None:
                 existing.alias = payload.alias
@@ -553,6 +561,9 @@ async def unbind_device(
         device.alias = None
         device.updater = user.id
         device.update_date = func.now()
+        from ..private_knowledge import revoke_agent_authorization, solid_agent_key
+
+        await revoke_agent_authorization(db, solid_agent_key(device.id))
         await db.commit()
     except Exception:
         await db.rollback()
@@ -599,6 +610,9 @@ async def detach_device(
     previous_agent_id = device.agent_id
 
     try:
+        from ..private_knowledge import revoke_agent_authorization, solid_agent_key
+
+        await revoke_agent_authorization(db, solid_agent_key(device_id))
         await db.execute(delete(AiDevice).where(AiDevice.id == device_id))
         await db.commit()
     except Exception:
@@ -747,6 +761,9 @@ async def delete_agent(
         await db.execute(
             delete(AiAgentChatHistory).where(AiAgentChatHistory.agent_id == agent_id)
         )
+        from ..private_knowledge import delete_client_private_knowledge
+
+        await delete_client_private_knowledge(db, agent_id)
         await db.execute(
             delete(CcVirtualAgentMessage).where(
                 (CcVirtualAgentMessage.client_id == agent_id)

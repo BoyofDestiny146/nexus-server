@@ -408,6 +408,12 @@ async def run_for_agent(
         )
     except Exception:
         log.warning("assessment.updated publish raised after persist")
+    try:
+        from ..private_knowledge import compile_assessment_best_effort
+
+        await compile_assessment_best_effort(db, row)
+    except Exception:
+        log.warning("private knowledge compilation raised after persist")
     return row
 
 

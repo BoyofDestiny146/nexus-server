@@ -1024,7 +1024,7 @@ class ConnectionHandler:
                 logger=self.logger.bind(tag=TAG),
             )
             self.cc_last_knowledge = meta
-            return grounded
+            return self._cc_ground_private_knowledge(query, grounded)
         except Exception as exc:
             self.cc_last_knowledge = {
                 "grounding_applied": False,
@@ -1034,6 +1034,30 @@ class ConnectionHandler:
             try:
                 self.logger.bind(tag=TAG).warning(
                     f"knowledge grounding failed (non-fatal): {exc}"
+                )
+            except Exception:
+                pass
+            return self._cc_ground_private_knowledge(query, original)
+
+    def _cc_ground_private_knowledge(self, query: str, messages: list) -> list:
+        """Append authorized private client knowledge. Fail-open. No content logs."""
+        original = messages
+        try:
+            from core.private_knowledge_grounding import ground_private_messages
+            from config.careconnect_db import search_device_private_knowledge
+
+            grounded, _meta = ground_private_messages(
+                mac=self.device_id or "",
+                query=query,
+                messages=messages,
+                search=search_device_private_knowledge,
+                logger=self.logger.bind(tag=TAG),
+            )
+            return grounded
+        except Exception as exc:
+            try:
+                self.logger.bind(tag=TAG).warning(
+                    f"private knowledge grounding failed (non-fatal): {type(exc).__name__}"
                 )
             except Exception:
                 pass

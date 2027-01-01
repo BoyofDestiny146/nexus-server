@@ -203,6 +203,13 @@ The registration JSON contract is
 `docs/contracts/nexus-device-registration-1.0.md`. Do not apply this
 migration to live Nexus without a later deploy authorization.
 
+Apply `api/migrations/047_private_client_knowledge.sql` to add private
+client knowledge tables. Libraries and Agent authorization default to
+disabled. Records stay in MariaDB and are never written into Master
+Knowledge Bases. Verify with
+`api/migrations/047_private_client_knowledge.verify.sql`. Do not apply this
+migration to live Nexus without a later deploy authorization.
+
 XiaoZhi resolves the session prompt via
 `GET http://api:8080/api/internal/device/{mac}/session-persona` using
 `X-Internal-Token` (same `CC_INTERNAL_TOKEN_FILE` as notify). Prefer an

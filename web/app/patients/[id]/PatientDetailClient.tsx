@@ -54,6 +54,7 @@ import { AskSamDiscussions } from "@/components/AskSamDiscussions";
 import { SamTurnList } from "@/components/SamTurnList";
 import { VirtualAgentBindings } from "@/components/VirtualAgentBindings";
 import { ClientTriggersList } from "@/components/ClientTriggersList";
+import { PrivateKnowledgePanel } from "@/components/PrivateKnowledgePanel";
 import {
   SAM_CENTER_SELECT_PROMPT,
   SAM_DISCUSSION_AGENT_LABEL,
@@ -518,6 +519,8 @@ function PatientDetailView({ id }: { id: string }) {
           </div>
         </div>
       </header>
+
+      <PrivateKnowledgePanel clientId={id} />
 
       <section className={PATIENT_DETAIL_SECTION}>
         {/* Left: connections, Revel, knowledge, devices, sessions */}

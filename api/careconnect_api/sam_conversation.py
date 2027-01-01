@@ -268,6 +268,7 @@ async def handle_sam_conversation(
     client_id: str | None = None,
     assignments: Callable[[], Awaitable[list[int]]] | None = None,
     model: str | None = None,
+    private_knowledge: str = "",
 ) -> dict[str, Any]:
     approved = configured_knowledge_base_ids() if allowlist is None else allowlist
     if not approved:
@@ -291,7 +292,8 @@ async def handle_sam_conversation(
     results = await search(scope, question)
     excerpts, documents = _excerpts(results)
     chosen_model = model or settings.llm_model
-    if excerpts == "":
+    private_section = (private_knowledge or "").strip()
+    if excerpts == "" and not private_section:
         guarded = guard_reply("", "", question, language, device)
         return {
             "agentId": SAM_AGENT_ID,
@@ -300,15 +302,17 @@ async def handle_sam_conversation(
             "followUpQuestion": guarded["followUpQuestion"],
             "documents": [],
         }
-    user = "\n".join([
+    user_lines = [
         f"Language: {language}",
         "Device summary:",
         json.dumps(device, ensure_ascii=False),
         "Approved excerpts:",
         excerpts or "(none)",
-        "Question:",
-        question,
-    ])
+    ]
+    if private_section:
+        user_lines.extend(["Private client knowledge:", private_section])
+    user_lines.extend(["Question:", question])
+    user = "\n".join(user_lines)
     raw = await (complete or complete_with_ollama)(chosen_model, SAM_INSTRUCTIONS, user)
     from .resident_speech import looks_like_provider_error, safe_resident_text
 

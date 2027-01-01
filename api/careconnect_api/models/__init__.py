@@ -1288,4 +1288,78 @@ class CcPortalExecutionAudit(Base):
     created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
 
 
+class CcPrivateClientLibrary(Base):
+    """One private knowledge library per care client. Default disabled."""
+
+    __tablename__ = "cc_private_client_library"
+
+    client_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    organization_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    enabled: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    compilation_enabled: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CcPrivateKnowledgeRecord(Base):
+    """Private client knowledge record. Never stored in Master Knowledge Bases."""
+
+    __tablename__ = "cc_private_knowledge_record"
+    __table_args__ = (
+        UniqueConstraint("knowledge_id", name="uq_cc_private_knowledge_id"),
+        UniqueConstraint(
+            "client_id", "source_type", "source_ref", name="uq_cc_private_knowledge_source"
+        ),
+        Index(
+            "idx_cc_private_knowledge_client",
+            "client_id",
+            "status",
+            "visibility",
+            "review_status",
+        ),
+        Index("idx_cc_private_knowledge_org", "organization_id", "client_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    knowledge_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    client_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    organization_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    content: Mapped[str] = mapped_column(String(512), nullable=False)
+    source_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_ref: Mapped[str] = mapped_column(String(128), nullable=False)
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+    review_status: Mapped[str] = mapped_column(String(32), nullable=False, default="unverified")
+    visibility: Mapped[str] = mapped_column(String(32), nullable=False, default="staff_only")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    provenance_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class CcAgentPrivateKnowledge(Base):
+    """Per Solid device or Virtual Agent authorization. Default disabled."""
+
+    __tablename__ = "cc_agent_private_knowledge"
+
+    agent_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    agent_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    client_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    enabled: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    authorized_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
 

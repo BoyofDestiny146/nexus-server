@@ -186,7 +186,21 @@ async def sam_conversation(
                 await db.rollback()
                 log.exception("sam session persist failed")
             return result
-    result = await handle_sam_conversation(payload, search=search, assignments=assignments)
+    private_section = ""
+    if virtual_agent_id and question.strip():
+        try:
+            from ..private_knowledge import format_grounding_section, retrieve_for_virtual_agent
+
+            retrieved = await retrieve_for_virtual_agent(db, virtual_agent_id, question.strip())
+            private_section = format_grounding_section(list(retrieved.get("results") or []))
+        except Exception:
+            private_section = ""
+    result = await handle_sam_conversation(
+        payload,
+        search=search,
+        assignments=assignments,
+        private_knowledge=private_section,
+    )
     if claim is None:
         return result
     question = payload.get("question") if isinstance(payload.get("question"), str) else ""

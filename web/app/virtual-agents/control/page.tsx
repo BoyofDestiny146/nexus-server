@@ -10,6 +10,7 @@ import { RequireAuth } from "@/components/RequireAuth";
 import { EmptyState } from "@/components/EmptyState";
 import { AgentTriggersPanel } from "@/components/AgentTriggersPanel";
 import { AgentPortalPanel } from "@/components/AgentPortalPanel";
+import { AgentPrivateKnowledgePanel } from "@/components/AgentPrivateKnowledgePanel";
 import {
   AUTHENTICATION_STATUS,
   INTEGRATION_PRODUCT,
@@ -458,6 +459,10 @@ function ControlView() {
 
             <Section kicker="Portal information">
               <AgentPortalPanel agentId={model.id} />
+            </Section>
+
+            <Section kicker="Private Client Knowledge">
+              <AgentPrivateKnowledgePanel kind="virtual" agentId={model.id} />
             </Section>
 
             <Section kicker="Triggers">

@@ -867,6 +867,51 @@ def fetch_device_calendar(mac_address: str) -> Optional[dict]:
     return None
 
 
+def _private_knowledge_search_url(mac_address: str) -> str:
+    encoded = quote((mac_address or "").strip(), safe=":")
+    return f"{_careconnect_api_origin()}/api/internal/device/{encoded}/private-knowledge-search"
+
+
+def search_device_private_knowledge(
+    mac_address: str,
+    query: str,
+    limit: int = 3,
+) -> dict | None:
+    """POST authorized private-client knowledge search. Fail-open."""
+    token = _token()
+    q = (query or "").strip()
+    mac = (mac_address or "").strip()
+    if not token or not mac or not q:
+        return None
+    try:
+        resp = httpx.post(
+            _private_knowledge_search_url(mac),
+            json={"query": q[:2000], "limit": max(1, min(int(limit or 3), 3))},
+            headers={"X-Internal-Token": token},
+            timeout=_knowledge_search_timeout(),
+        )
+        if resp.status_code >= 400:
+            log.warning(
+                "private knowledge search http=%s mac=%s",
+                resp.status_code,
+                _display_mac(mac),
+            )
+            return None
+        data = resp.json()
+        if isinstance(data, dict) and data.get("code") not in (None, 0):
+            return None
+        if isinstance(data, dict) and isinstance(data.get("data"), dict):
+            data = data["data"]
+        if isinstance(data, dict):
+            return data
+    except Exception as e:
+        log.warning(
+            "careconnect_db.search_device_private_knowledge failed (non-fatal): %s",
+            type(e).__name__,
+        )
+    return None
+
+
 def search_device_knowledge(
     mac_address: str,
     query: str,
