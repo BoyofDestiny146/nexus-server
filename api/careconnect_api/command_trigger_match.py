@@ -49,6 +49,13 @@ def tokenize(text: str | None) -> list[str]:
     return cleaned
 
 
+def _utterance_negated(tokens: list[str]) -> bool:
+    joined = " ".join(tokens)
+    if "do not" in joined:
+        return True
+    return any(token in _NEGATION for token in tokens)
+
+
 def _contains_negation_before(tokens: list[str], start: int) -> bool:
     window = tokens[max(0, start - _NEGATION_WINDOW) : start]
     joined = " ".join(window)
@@ -469,7 +476,8 @@ def is_ambiguous_schedule_question(utterance: str) -> bool:
         token_set & {"meeting", "meetings"} and not (token_set & _NON_CALENDAR_SCHEDULE)
     ):
         return False
-    asked = bool(token_set & {"what", "whats", "when", "do", "does", "any", "have"})
+    asked = bool(token_set & {"what", "whats", "when", "any"})
+    asked = asked or bool(token_set & {"do", "does"} and token_set & {"i", "we", "you"})
     asked = asked or (utterance or "").strip().endswith("?")
     return asked
 
@@ -495,7 +503,7 @@ def is_trivia_request(utterance: str, *, trivia_context: bool = False) -> bool:
         if (
             trivia_context
             and token in _TRIVIA_CONTEXT_TOKENS
-            and (token_set & _TRIVIA_PLAY_TOKENS or "want" in token_set)
+            and bool(token_set & _TRIVIA_PLAY_TOKENS)
         ):
             matched_at = index
             break
@@ -709,6 +717,7 @@ def select_trigger(
             continue
         best_phrase = None
         best_negated = False
+        trigger_negated = False
         for phrase in phrases:
             if not isinstance(phrase, str):
                 continue
@@ -725,6 +734,7 @@ def select_trigger(
                 continue
             if phrase_negated:
                 negated = True
+                trigger_negated = True
                 best_phrase = None
                 break
             if best_phrase is None or len(tokenize(phrase)) > len(tokenize(best_phrase)):
@@ -733,19 +743,37 @@ def select_trigger(
         if best_phrase is None:
             natural = conversational_natural_phrase(utterance, trigger)
             if natural:
-                if _contains_negation_before(tokenize(utterance), len(tokenize(utterance))):
+                tokens = tokenize(utterance)
+                start = 0
+                for index, token in enumerate(tokens):
+                    if token in {
+                        "heart",
+                        "pulse",
+                        "pressure",
+                        "oxygen",
+                        "steps",
+                        "sleep",
+                        "blood",
+                        "temperature",
+                        "hrv",
+                        "activity",
+                    }:
+                        start = index
+                        break
+                if _contains_negation_before(tokens, start):
                     negated = True
+                    trigger_negated = True
                     continue
                 best_phrase = natural
-        if negated:
+        if trigger_negated:
             continue
         if best_phrase is None and is_calendar_display_request(utterance) and _calendar_display_trigger(trigger):
-            if _contains_negation_before(tokenize(utterance), len(tokenize(utterance))):
+            if _utterance_negated(tokenize(utterance)):
                 negated = True
                 continue
             best_phrase = "calendar display request"
         if best_phrase is None and is_ambiguous_schedule_question(utterance) and _calendar_display_trigger(trigger):
-            if _contains_negation_before(tokenize(utterance), len(tokenize(utterance))):
+            if _utterance_negated(tokenize(utterance)):
                 negated = True
                 continue
             best_phrase = "calendar schedule question"

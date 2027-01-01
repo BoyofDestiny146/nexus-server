@@ -108,6 +108,10 @@ def test_ted_followups_and_signage_phrases_are_classified():
     assert is_calendar_display_request("Show the bus schedule.") is False
     assert is_trivia_request("Don't play trivia.") is False
     assert is_trivia_request("Don't play trirevia.") is False
+    assert is_trivia_request("I want to watch Tvio.", trivia_context=True) is False
+    assert is_ambiguous_schedule_question("I have an appointment.") is False
+    assert is_contextual_followup("How am I doing?", allow_wellness=True) is True
+    assert is_contextual_followup("How am I doing on steps?", allow_wellness=True) is False
     today = resolve_followup_question("Is that good today?", {"measurement": "bloodPressure"})
     assert "today" in today
     distance_follow = resolve_followup_question(
@@ -492,3 +496,51 @@ async def test_bugbot_guards_negation_cooldown_and_distance_followup(
         }
     ]
     assert select_trigger("Don't show my appointments.", calendar_triggers)["matched"] is False
+    assert select_trigger("Don't show my schedule please right now thanks a lot", calendar_triggers)["matched"] is False
+    later = select_trigger(
+        "Don't play trivia. I want to know the weather outside right now please.",
+        [
+            {
+                "id": "trivia",
+                "name": "Trivia Game",
+                "enabled": True,
+                "matchingMethod": "keyword",
+                "phrases": ["trivia"],
+                "commandName": "nexus_show_zone",
+                "arguments": {"zone": "Trivia"},
+                "libraryType": "device_interaction",
+            },
+            {
+                "id": "weather",
+                "name": "Weather Trigger",
+                "enabled": True,
+                "matchingMethod": "keyword",
+                "phrases": ["weather"],
+                "commandName": "nexus_show_zone",
+                "arguments": {"zone": "Weather"},
+                "libraryType": "device_interaction",
+            },
+        ],
+    )
+    assert later["matched"] is True
+    assert later["trigger"]["name"] == "Weather Trigger"
+
+    asked = await evaluate_conversation_turn(
+        db_session,
+        utterance="What's my heart rate and blood pressure?",
+        agent_id=SOLID,
+        session_id="sess-clarify",
+        device_mac=MAC,
+    )
+    assert asked["spokenResponse"]
+    assert "Which measurement" in (asked.get("spokenResponse") or "")
+    answered = await evaluate_conversation_turn(
+        db_session,
+        utterance="Blood pressure.",
+        agent_id=SOLID,
+        session_id="sess-clarify",
+        device_mac=MAC,
+    )
+    assert answered["handled"] is True
+    assert "blood pressure" in captured[-1]["question"].casefold()
+    assert "120 over 80" in (answered.get("spokenResponse") or "")

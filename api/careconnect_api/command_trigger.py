@@ -603,15 +603,18 @@ async def evaluate_utterance(
         session_id=session_id,
         agent_type=agent_type,
     )
-    followup = is_contextual_followup(utterance)
-    if not followup and prior and prior.get("measurement"):
-        from .command_trigger_match import tokenize
+    if prior and prior.get("pendingClarification") and not prior.get("measurement"):
+        from .command_trigger_match import _mentioned_portal_metrics, tokenize
 
-        text = " ".join(tokenize(utterance))
-        followup = any(
-            phrase in text
-            for phrase in ("how am i doing", "should i do more", "am i doing okay", "am i doing good")
-        )
+        named = _mentioned_portal_metrics(tokenize(utterance)) - {"caregivers"}
+        if len(named) == 1:
+            metric = next(iter(named))
+            utterance = f"What is my {metric}?"
+            prior = None
+    followup = is_contextual_followup(
+        utterance,
+        allow_wellness=bool(prior and prior.get("measurement")),
+    )
     if followup:
         if prior is None or not prior.get("measurement"):
             from .portal_authorization import portal_execute_authorized

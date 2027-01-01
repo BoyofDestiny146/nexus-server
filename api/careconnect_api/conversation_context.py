@@ -71,7 +71,7 @@ def trivia_context_active(agent_id: str | None, session_id: str | None) -> bool:
     return True
 
 
-def is_contextual_followup(utterance: str) -> bool:
+def is_contextual_followup(utterance: str, *, allow_wellness: bool = False) -> bool:
     if is_symptom_statement(utterance):
         return False
     if is_health_information_request(utterance) or is_walking_distance_request(utterance):
@@ -100,7 +100,7 @@ def is_contextual_followup(utterance: str) -> bool:
     )
     remaining = f" {text} "
     found = False
-    search = phrases + contextual_phrases if "that" in text.split() else phrases
+    search = phrases + contextual_phrases if allow_wellness or "that" in text.split() else phrases
     for phrase in sorted(search, key=len, reverse=True):
         needle = f" {phrase} "
         while needle in remaining:
@@ -217,10 +217,10 @@ async def load_conversation_context(
     agent = await db.get(AiAgent, agent_id)
     organization_id = agent.organization_id if agent is not None else None
     if entry.get("residentId") != resident_id or entry.get("organizationId") != organization_id:
-        clear_conversation_context(agent_id, session_id)
+        _STORE.pop((agent_id, session_id), None)
         return None
     if not await portal_execution_runtime_enabled(db) or not await portal_execute_authorized(db, agent_id):
-        clear_conversation_context(agent_id, session_id)
+        _STORE.pop((agent_id, session_id), None)
         return None
     return entry
 
