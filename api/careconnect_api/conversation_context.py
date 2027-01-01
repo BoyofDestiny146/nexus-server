@@ -79,6 +79,8 @@ def is_contextual_followup(utterance: str, *, allow_wellness: bool = False) -> b
     if is_period_followup(utterance):
         return True
     text = " ".join(tokenize(utterance))
+    if text == "how that" or text.startswith("how that "):
+        text = "how is that" + text[len("how that") :]
     phrases = (
         "how is that",
         "is that better",

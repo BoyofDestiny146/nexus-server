@@ -55,6 +55,7 @@ _SAFE_RESULT_KEYS = {
 
 _LAST_FIRE: dict[tuple[str, str], float] = {}
 _LAST_QUESTION: dict[tuple[str, str], str] = {}
+_LAST_RECOGNIZED: dict[tuple[str, str], str] = {}
 _DUPLICATE_WINDOW_SECONDS = 2.0
 
 
@@ -418,7 +419,12 @@ def _fire_key(trigger: dict[str, Any], agent_id: str | None) -> tuple[str, str]:
     return (str(trigger.get("id") or ""), agent_id or "")
 
 
-def _cooldown_hit(trigger: dict[str, Any], agent_id: str | None, utterance: str | None = None) -> bool:
+def _cooldown_hit(
+    trigger: dict[str, Any],
+    agent_id: str | None,
+    utterance: str | None = None,
+    recognized: str | None = None,
+) -> bool:
     if not trigger.get("id"):
         return False
     seconds = max(int(trigger.get("cooldownSeconds") or 0), _DUPLICATE_WINDOW_SECONDS)
@@ -439,15 +445,25 @@ def _cooldown_hit(trigger: dict[str, Any], agent_id: str | None, utterance: str 
     )
     if conversational and utterance and previous and utterance.strip() != previous:
         return False
+    previous_recognized = _LAST_RECOGNIZED.get(key)
+    if conversational and recognized and previous_recognized and recognized.strip() != previous_recognized:
+        return False
     return True
 
 
-def _mark_fire(trigger: dict[str, Any], agent_id: str | None, utterance: str | None = None) -> None:
+def _mark_fire(
+    trigger: dict[str, Any],
+    agent_id: str | None,
+    utterance: str | None = None,
+    recognized: str | None = None,
+) -> None:
     if trigger.get("id"):
         key = _fire_key(trigger, agent_id)
         _LAST_FIRE[key] = time.time()
         if utterance:
             _LAST_QUESTION[key] = utterance.strip()
+        if recognized:
+            _LAST_RECOGNIZED[key] = recognized.strip()
 
 
 def _reject_unsafe_args(arguments: dict[str, Any]) -> None:
@@ -635,7 +651,7 @@ async def evaluate_utterance(
                     utterance = "How far have I walked in the last three days?"
                 elif period == "14d":
                     utterance = "How far have I walked in the last two weeks?"
-                elif "this week" in period_text:
+                elif " this week " in f" {period_text} " and "weekend" not in period_text:
                     utterance = "How far have I walked this week?"
                 elif period == "7d":
                     utterance = "How far have I walked last week?"
@@ -649,7 +665,7 @@ async def evaluate_utterance(
                 utterance = f"What is my {metric} over the last three days?"
             elif period == "14d":
                 utterance = f"What is my {metric} over the last two weeks?"
-            elif "this week" in period_text:
+            elif " this week " in f" {period_text} " and "weekend" not in period_text:
                 utterance = f"What is my {metric} this week?"
             elif period == "7d":
                 utterance = f"What is my {metric} last week?"
@@ -799,7 +815,7 @@ async def evaluate_utterance(
         base["reason"] = "pending_review"
         return base
 
-    if _cooldown_hit(trigger, agent_id, utterance):
+    if _cooldown_hit(trigger, agent_id, utterance, recognized_utterance):
         if decision.get("continueConversation"):
             # The display command is still cooling down. Spoken schedule
             # retrieval must continue.
@@ -1017,6 +1033,10 @@ async def evaluate_utterance(
         or trigger_zone == "trivia"
     ):
         remember_trivia_context(agent_id, session_id)
+    if not isinstance(portal_request, dict) and agent_id and session_id:
+        from .conversation_context import _STORE
+
+        _STORE.pop((agent_id, session_id), None)
     if decision.get("continueConversation"):
         # Calendar was displayed when authorized. Spoken schedule retrieval
         # continues through Google Calendar grounding.
@@ -1025,7 +1045,7 @@ async def evaluate_utterance(
         base["speak"] = False
         base["reason"] = "calendar_display_and_speak"
     if not dry_run:
-        _mark_fire(trigger, agent_id, utterance)
+        _mark_fire(trigger, agent_id, utterance, recognized_utterance)
     await _record_history(
         db,
         trigger=trigger,

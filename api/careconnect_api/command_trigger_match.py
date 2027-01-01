@@ -68,21 +68,22 @@ _REFUSAL = {
 
 
 def _calendar_refused(tokens: list[str]) -> bool:
-    start = None
-    for index, token in enumerate(tokens):
-        if token in {"show", "display", "calendar", "schedule", "appointment", "appointments", "meeting", "meetings"}:
-            start = index
-            break
-    if start is None:
-        return False
-    window = tokens[max(0, start - _NEGATION_WINDOW) : start]
-    joined = " ".join(window)
-    if "not sure" in joined:
-        window = [token for token in window if token not in {"not", "sure"}]
-        joined = " ".join(window)
-    if "do not" in joined:
+    joined = " ".join(tokens)
+    if "do not" in joined or any(token in _REFUSAL for token in tokens):
         return True
-    return any(token in _NEGATION for token in window)
+    for index, token in enumerate(tokens):
+        if token not in {"show", "display", "open", "put"}:
+            continue
+        window = tokens[max(0, index - _NEGATION_WINDOW) : index]
+        if "not sure" in " ".join(window):
+            window = [item for item in window if item != "sure"]
+            # Keep an explicit "do not" even when "not sure" is also present.
+            if "do not" in " ".join(window):
+                return True
+            window = [item for item in window if item != "not"]
+        if any(item in {"no", "not", "never"} for item in window):
+            return True
+    return False
 
 
 def _utterance_refused(tokens: list[str]) -> bool:
@@ -818,10 +819,20 @@ def select_trigger(
                             start = index
                             break
                 refused = _utterance_refused(tokens) if start is None else _contains_negation_before(tokens, start)
-                if refused:
+                if refused and not is_walking_distance_request(utterance):
                     negated = True
                     trigger_negated = True
                     continue
+                if refused and is_walking_distance_request(utterance):
+                    walk_at = 0
+                    for index, token in enumerate(tokens):
+                        if token in {"far", "distance", "walk", "walked", "walking"}:
+                            walk_at = index
+                            break
+                    if _contains_negation_before(tokens, walk_at):
+                        negated = True
+                        trigger_negated = True
+                        continue
                 best_phrase = natural
         if trigger_negated:
             continue
