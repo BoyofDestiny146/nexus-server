@@ -87,7 +87,7 @@ def _calendar_refused(tokens: list[str]) -> bool:
         return True
     tell_at = None
     for index, token in enumerate(tokens):
-        if token == "tell" and index > 0 and tokens[index - 1] in {"don't", "dont", "not"}:
+        if token == "tell" and index > 0 and tokens[index - 1] in {"don't", "dont"}:
             tell_at = index
             break
         if token == "tell" and index > 1 and tokens[index - 2 : index] == ["do", "not"]:
@@ -509,7 +509,10 @@ def is_display_request(utterance: str) -> bool:
 
 def is_symptom_statement(utterance: str) -> bool:
     _text, _tokens, token_set = _utterance_text(utterance)
-    return bool(token_set & _SYMPTOM_TOKENS)
+    if token_set & _SYMPTOM_TOKENS:
+        return True
+    # Chest pressure is a symptom. It must not be rewritten as a blood-pressure request.
+    return "chest" in token_set and "pressure" in token_set
 
 
 def is_walking_distance_request(utterance: str) -> bool:
@@ -578,6 +581,19 @@ def _calendar_topic(token_set: set[str], text: str) -> bool:
     )
 
 
+def _see_request(text: str, phrase: str) -> bool:
+    """True when a see-phrase is a display request. 'I see' is a statement."""
+    start = 0
+    while True:
+        at = text.find(phrase, start)
+        if at < 0:
+            return False
+        before = text[:at].rstrip()
+        if before != "i" and not before.endswith(" i"):
+            return True
+        start = at + len(phrase)
+
+
 def is_calendar_display_request(utterance: str) -> bool:
     """Display calendar or schedule. A verbal appointment question is not a display request."""
     text, _tokens, token_set = _utterance_text(utterance)
@@ -586,14 +602,14 @@ def is_calendar_display_request(utterance: str) -> bool:
     asked = bool(token_set & {"when", "what", "whats", "did", "have", "has", "can", "could", "do", "does"})
     asked = asked or (utterance or "").strip().endswith("?")
     see_display = not asked and (
-        "see my calendar" in text
-        or "see the calendar" in text
-        or "see my schedule" in text
-        or "see the schedule" in text
-        or "see today schedule" in text
-        or "see todays schedule" in text
-        or "see today calendar" in text
-        or "see todays calendar" in text
+        _see_request(text, "see my calendar")
+        or _see_request(text, "see the calendar")
+        or _see_request(text, "see my schedule")
+        or _see_request(text, "see the schedule")
+        or _see_request(text, "see today schedule")
+        or _see_request(text, "see todays schedule")
+        or _see_request(text, "see today calendar")
+        or _see_request(text, "see todays calendar")
         or "want to see" in text
         or "like to see" in text
     )

@@ -596,8 +596,10 @@ async def evaluate_utterance(
     speaking_mac = normalize_mac(device_mac) if device_mac else None
     recognized_utterance = utterance
     from .conversation_context import (
+        CLARIFY_COMPARISON_SPEECH,
         CLARIFY_FOLLOWUP_SPEECH,
         clear_portal_context,
+        comparison_needs_clarification,
         is_contextual_followup,
         load_conversation_context,
         remember_pending_clarification,
@@ -628,12 +630,14 @@ async def evaluate_utterance(
             _utterance_refused,
         )
 
+        # Symptom recognition runs before any clarification rewrite.
+        symptom_turn = is_symptom_statement(utterance)
         tokens = tokenize(utterance)
-        named = _mentioned_portal_metrics(tokens) - {"caregivers"}
-        if "distance" in tokens and "steps" not in tokens and "to" not in tokens:
+        named = set() if symptom_turn else _mentioned_portal_metrics(tokens) - {"caregivers"}
+        if not symptom_turn and "distance" in tokens and "steps" not in tokens and "to" not in tokens:
             named.add("distance")
         pending_text = " ".join(tokenize(str(prior.get("pendingClarification") or "")))
-        if not named and "pressure" in tokens and "blood pressure" in pending_text:
+        if not symptom_turn and not named and "pressure" in tokens and "blood pressure" in pending_text:
             named.add("blood pressure")
         refused = _utterance_refused(tokens)
         if not refused and len(named) == 1:
@@ -734,6 +738,27 @@ async def evaluate_utterance(
                 "command": None,
                 "arguments": None,
                 "spokenResponse": spoken,
+                "handled": True,
+                "executed": False,
+                "apiAccepted": False,
+                "playerExecuted": None,
+                "dryRun": dry_run,
+                "result": None,
+                "recognizedUtterance": recognized_utterance,
+            }
+        if comparison_needs_clarification(utterance):
+            # Keep the comparison. Do not drop it or invent the other reading.
+            return {
+                "matched": False,
+                "ambiguous": True,
+                "negated": False,
+                "reason": "comparison_needs_clarification",
+                "matchingMethod": None,
+                "trigger": None,
+                "target": None,
+                "command": None,
+                "arguments": None,
+                "spokenResponse": CLARIFY_COMPARISON_SPEECH,
                 "handled": True,
                 "executed": False,
                 "apiAccepted": False,

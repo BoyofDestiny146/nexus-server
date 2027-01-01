@@ -12,6 +12,7 @@ from careconnect_api.command_trigger_match import (
     is_ambiguous_schedule_question,
     is_calendar_display_request,
     is_health_information_request,
+    is_symptom_statement,
     is_trivia_request,
     is_walking_distance_request,
     select_trigger,
@@ -109,7 +110,11 @@ def test_ted_followups_and_signage_phrases_are_classified():
     assert is_calendar_display_request("See my calendar.") is True
     assert is_calendar_display_request("I want to see my schedule.") is True
     assert is_calendar_display_request("I see my appointment is tomorrow.") is False
+    assert is_calendar_display_request("I see today's schedule.") is False
+    assert is_calendar_display_request("See today's schedule.") is True
     assert is_calendar_display_request("See you at my appointment.") is False
+    assert is_symptom_statement("Pressure in my chest.") is True
+    assert is_health_information_request("Pressure in my chest.") is False
     better_week = resolve_followup_question(
         "Is that better this week?",
         {"measurement": "bloodPressure"},
@@ -632,6 +637,12 @@ def test_bugbot_refusal_scope_keeps_the_asked_request():
     assert select_trigger("No problem, what's my heart rate?", heart)["matched"] is True
     assert select_trigger("Not sure, no, the problem is heart rate?", heart)["matched"] is False
     assert select_trigger("Don't tell me my heart rate.", heart)["matched"] is False
+    why_schedule = select_trigger("Why not tell me my schedule?", calendar_triggers)
+    assert why_schedule["matched"] is True
+    assert why_schedule["trigger"]["arguments"]["zone"] == "Calendar"
+    assert select_trigger("Don't tell me my schedule.", calendar_triggers)["matched"] is False
+    assert select_trigger("I see today's schedule.", calendar_triggers)["matched"] is False
+    assert select_trigger("See today's schedule.", calendar_triggers)["matched"] is True
 
 
 @pytest.mark.asyncio
@@ -787,3 +798,85 @@ async def test_clarification_accepts_no_blood_pressure_and_failed_portal_keeps_t
     )
     assert follow.get("reason") == "followup_needs_context"
     assert "120 over 80" not in (follow.get("spokenResponse") or "")
+
+
+@pytest.mark.asyncio
+async def test_bounded_calendar_symptom_and_comparison_guards(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession, monkeypatch
+):
+    captured: list[dict] = []
+
+    async def _capture(payload, transport=None, timeout_s=None):
+        captured.append(dict(payload))
+        from careconnect_api.portal_information_mock import mock_portal_information
+
+        return await mock_portal_information(payload)
+
+    async def _fake_execute(command, arguments, mac=None, dry_run=False, approved=None):
+        return {"apiAccepted": True, "playerExecuted": None, "dryRun": dry_run, "command": command}
+
+    monkeypatch.setattr("careconnect_api.portal_information_request.post_portal_information", _capture)
+    monkeypatch.setattr("careconnect_api.command_trigger.execute_revel_command", _fake_execute)
+    await _assign_live_bio_watch(client, admin_token)
+    await _assign_live_calendar(client, admin_token)
+    await _assign_conversational(client, admin_token, SOLID)
+
+    seen = await evaluate_conversation_turn(
+        db_session,
+        utterance="I see today's schedule.",
+        agent_id=SOLID,
+        session_id="sess-see-statement",
+        device_mac=MAC,
+        dry_run=True,
+    )
+    assert ((seen.get("arguments") or {}).get("zone") or "") != "Calendar"
+
+    asked = await evaluate_conversation_turn(
+        db_session,
+        utterance="What's my heart rate and blood pressure?",
+        agent_id=SOLID,
+        session_id="sess-chest",
+        device_mac=MAC,
+    )
+    assert "Which measurement" in (asked.get("spokenResponse") or "")
+    before = len(captured)
+    chest = await evaluate_conversation_turn(
+        db_session,
+        utterance="Pressure in my chest.",
+        agent_id=SOLID,
+        session_id="sess-chest",
+        device_mac=MAC,
+    )
+    assert len(captured) == before
+    assert "blood pressure" not in (chest.get("spokenResponse") or "").casefold()
+    assert "120 over 80" not in (chest.get("spokenResponse") or "")
+
+    pressure = await evaluate_conversation_turn(
+        db_session,
+        utterance="How is my blood pressure?",
+        agent_id=SOLID,
+        session_id="sess-compare",
+        device_mac=MAC,
+    )
+    assert "120 over 80" in (pressure.get("spokenResponse") or "")
+    before = len(captured)
+    better = await evaluate_conversation_turn(
+        db_session,
+        utterance="Is that better yesterday?",
+        agent_id=SOLID,
+        session_id="sess-compare",
+        device_mac=MAC,
+    )
+    assert len(captured) == before
+    assert better.get("reason") == "comparison_needs_clarification"
+    assert "compare" in (better.get("spokenResponse") or "").casefold()
+    compared = await evaluate_conversation_turn(
+        db_session,
+        utterance="How does that compare to last week?",
+        agent_id=SOLID,
+        session_id="sess-compare",
+        device_mac=MAC,
+    )
+    assert "compare" in captured[-1]["question"].casefold()
+    assert "last week" in captured[-1]["question"].casefold()
+    assert "blood pressure" in (compared.get("spokenResponse") or "").casefold()

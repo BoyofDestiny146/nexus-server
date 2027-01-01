@@ -25,6 +25,7 @@ from .portal_execution_setting import portal_execution_runtime_enabled
 
 CONTEXT_TTL_S = 15 * 60
 CLARIFY_FOLLOWUP_SPEECH = "Which measurement should I check?"
+CLARIFY_COMPARISON_SPEECH = "What should I compare that with?"
 
 _METRIC_LABELS = {
     "bloodPressure": "blood pressure",
@@ -155,6 +156,23 @@ def measurement_label(metric: str | None) -> str:
     return _METRIC_LABELS.get(key, key or "measurement")
 
 
+def comparison_needs_clarification(utterance: str) -> bool:
+    """True when a comparison was asked and the comparison cannot be resolved reliably."""
+    text = " ".join(tokenize(utterance))
+    if "better" in text and ("yesterday" in text or "last week" in text):
+        return True
+    if "compare" in text:
+        has_period = (
+            " this week " in f" {text} "
+            or "last week" in text
+            or "yesterday" in text
+            or "today" in text
+            or "this morning" in text
+        )
+        return not has_period
+    return False
+
+
 def resolve_followup_question(utterance: str, context: dict[str, Any]) -> str:
     label = measurement_label(str(context.get("measurement") or ""))
     text = " ".join(tokenize(utterance))
@@ -181,7 +199,10 @@ def resolve_followup_question(utterance: str, context: dict[str, Any]) -> str:
         if period == "last week":
             return f"How does my {label} compare to last week?"
         if period == "yesterday":
-            return f"What was my {label} yesterday?"
+            return (
+                f"Is my recorded {label} yesterday better than the earlier recorded {label}? "
+                "Report only the recorded measurements and when they were taken."
+            )
         if period:
             return (
                 f"Is my recorded {label} {period} better than the earlier recorded {label}? "
