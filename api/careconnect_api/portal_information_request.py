@@ -707,6 +707,10 @@ async def execute_portal_information_request(
 
     if str(context.get("requestMode") or "") == "conversational":
         spoken, speech_error = conversational_speech_from_validated_response(valid or {})
+        if spoken and not speech_error:
+            from .portal_information_speech import walking_distance_speech
+
+            spoken = walking_distance_speech(str(context.get("question") or ""), valid or {}, spoken)
     else:
         spoken, speech_error = speech_from_validated_response(valid or {}, metric=context.get("metric"))
     if spoken and looks_like_provider_error(spoken):

@@ -10,7 +10,13 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .command_trigger_match import MATCH_AI_INTENT, MATCH_METHODS, select_trigger
+from .command_trigger_match import (
+    MATCH_AI_INTENT,
+    MATCH_METHODS,
+    _trigger_is_portal_information,
+    is_portal_connectivity_question,
+    select_trigger,
+)
 from .models import CcCommandApproved, CcCommandTrigger, CcCommandTriggerHistory
 from .revel_nexus import (
     ASHLEY_TOOLS,
@@ -48,6 +54,8 @@ _SAFE_RESULT_KEYS = {
 }
 
 _LAST_FIRE: dict[tuple[str, str], float] = {}
+_LAST_QUESTION: dict[tuple[str, str], str] = {}
+_LAST_RECOGNIZED: dict[tuple[str, str], str] = {}
 _DUPLICATE_WINDOW_SECONDS = 2.0
 
 
@@ -411,19 +419,49 @@ def _fire_key(trigger: dict[str, Any], agent_id: str | None) -> tuple[str, str]:
     return (str(trigger.get("id") or ""), agent_id or "")
 
 
-def _cooldown_hit(trigger: dict[str, Any], agent_id: str | None) -> bool:
+def _cooldown_hit(
+    trigger: dict[str, Any],
+    agent_id: str | None,
+    utterance: str | None = None,
+    recognized: str | None = None,
+) -> bool:
     if not trigger.get("id"):
         return False
     seconds = max(int(trigger.get("cooldownSeconds") or 0), _DUPLICATE_WINDOW_SECONDS)
-    last = _LAST_FIRE.get(_fire_key(trigger, agent_id))
+    key = _fire_key(trigger, agent_id)
+    last = _LAST_FIRE.get(key)
     if last is None:
         return False
-    return (time.time() - last) < seconds
+    if (time.time() - last) >= seconds:
+        return False
+    # A follow-up resolves to a new Portal question. The duplicate window must
+    # not block that retrieval just because the same trigger answered earlier.
+    previous = _LAST_QUESTION.get(key)
+    conversational = any(
+        isinstance(item, dict)
+        and item.get("type") == "portal_information_request"
+        and str(item.get("requestMode") or "").strip().lower() == "conversational"
+        for item in (trigger.get("actions") or [])
+    )
+    if conversational and utterance and previous and utterance.strip() != previous:
+        return False
+    previous_recognized = _LAST_RECOGNIZED.get(key)
+    return True
 
 
-def _mark_fire(trigger: dict[str, Any], agent_id: str | None) -> None:
+def _mark_fire(
+    trigger: dict[str, Any],
+    agent_id: str | None,
+    utterance: str | None = None,
+    recognized: str | None = None,
+) -> None:
     if trigger.get("id"):
-        _LAST_FIRE[_fire_key(trigger, agent_id)] = time.time()
+        key = _fire_key(trigger, agent_id)
+        _LAST_FIRE[key] = time.time()
+        if utterance:
+            _LAST_QUESTION[key] = utterance.strip()
+        if recognized:
+            _LAST_RECOGNIZED[key] = recognized.strip()
 
 
 def _reject_unsafe_args(arguments: dict[str, Any]) -> None:
@@ -515,6 +553,24 @@ async def execute_revel_command(
     }
 
 
+def prefer_trigger_decision(owned_decision: dict[str, Any], assigned_decision: dict[str, Any]) -> dict[str, Any]:
+    """Owned matches and ordinary owned conflicts win. A spoken owned clarification
+    yields only to an assigned Portal trigger that can answer the question.
+    """
+    if owned_decision.get("matched") or owned_decision.get("negated"):
+        return owned_decision
+    if owned_decision.get("ambiguous") and not owned_decision.get("spokenResponse"):
+        return owned_decision
+    if owned_decision.get("ambiguous") and owned_decision.get("spokenResponse"):
+        assigned_trigger = assigned_decision.get("trigger") or {}
+        if assigned_decision.get("matched") and _trigger_is_portal_information(assigned_trigger):
+            return assigned_decision
+        return owned_decision
+    if assigned_decision.get("matched") or assigned_decision.get("ambiguous") or assigned_decision.get("negated"):
+        return assigned_decision
+    return owned_decision if owned_decision.get("reason") != "no_match" else assigned_decision
+
+
 async def evaluate_utterance(
     db: AsyncSession,
     *,
@@ -538,27 +594,199 @@ async def evaluate_utterance(
     from .trigger_conflict import resolve_calendar_information_conflict
 
     speaking_mac = normalize_mac(device_mac) if device_mac else None
+    recognized_utterance = utterance
+    from .conversation_context import (
+        CLARIFY_COMPARISON_SPEECH,
+        CLARIFY_FOLLOWUP_SPEECH,
+        clear_portal_context,
+        comparison_needs_clarification,
+        is_contextual_followup,
+        load_conversation_context,
+        remember_pending_clarification,
+        remember_portal_context,
+        remember_trivia_context,
+        resolve_followup_question,
+        trivia_context_active,
+    )
+    from .command_trigger_match import is_trivia_request
+    from .conversation_triggers import authorized_resident_id, resolve_agent_type
+    from .models import AiAgent
+    from .portal_information_request import UNAUTHORIZED_SPEECH
+
+    prior = await load_conversation_context(
+        db,
+        agent_id=agent_id,
+        session_id=session_id,
+        agent_type=agent_type,
+    )
+    if prior and prior.get("pendingClarification") and not prior.get("measurement"):
+        from .command_trigger_match import _mentioned_portal_metrics, tokenize
+
+        from .command_trigger_match import (
+            is_display_request,
+            is_symptom_statement,
+            mentioned_time_period,
+            _contains_negation_before,
+            _utterance_refused,
+        )
+
+        # Symptom recognition runs before any clarification rewrite.
+        symptom_turn = is_symptom_statement(utterance)
+        tokens = tokenize(utterance)
+        named = set() if symptom_turn else _mentioned_portal_metrics(tokens) - {"caregivers"}
+        if not symptom_turn and "distance" in tokens and "steps" not in tokens and "to" not in tokens:
+            named.add("distance")
+        pending_text = " ".join(tokenize(str(prior.get("pendingClarification") or "")))
+        if not symptom_turn and not named and "pressure" in tokens and "blood pressure" in pending_text:
+            named.add("blood pressure")
+        refused = _utterance_refused(tokens)
+        if not refused and len(named) == 1:
+            metric_at = next(
+                (
+                    index
+                    for index, token in enumerate(tokens)
+                    if token
+                    in {
+                        "heart",
+                        "pulse",
+                        "pressure",
+                        "oxygen",
+                        "o2",
+                        "spo2",
+                        "steps",
+                        "step",
+                        "sleep",
+                        "blood",
+                        "pressure",
+                        "distance",
+                        "temperature",
+                        "hrv",
+                        "activity",
+                        "briefs",
+                        "movement",
+                        "battery",
+                    }
+                ),
+                None,
+            )
+            if metric_at is not None and _contains_negation_before(tokens, metric_at):
+                # A leading "no" can choose the named measurement. "Not" declines it.
+                window = tokens[:metric_at]
+                choosing = bool(window) and window[0] == "no" and "not" not in window
+                refused = not choosing
+        if (
+            len(named) == 1
+            and not refused
+            and not is_symptom_statement(utterance)
+            and not is_display_request(utterance)
+        ):
+            metric = next(iter(named))
+            period_source = utterance if mentioned_time_period(utterance) else str(prior.get("pendingClarification") or "")
+            period = mentioned_time_period(period_source)
+            period_text = " ".join(tokenize(period_source))
+            if metric == "distance":
+                if period == "today":
+                    utterance = "How far have I walked today?"
+                elif period == "yesterday":
+                    utterance = "How far have I walked yesterday?"
+                elif period == "3d":
+                    utterance = "How far have I walked in the last three days?"
+                elif period == "14d":
+                    utterance = "How far have I walked in the last two weeks?"
+                elif " this week " in f" {period_text} ":
+                    utterance = "How far have I walked this week?"
+                elif period == "7d":
+                    utterance = "How far have I walked last week?"
+                else:
+                    utterance = "How far have I walked?"
+            elif period == "today":
+                utterance = f"What is my {metric} today?"
+            elif period == "yesterday":
+                utterance = f"What is my {metric} yesterday?"
+            elif period == "3d":
+                utterance = f"What is my {metric} over the last three days?"
+            elif period == "14d":
+                utterance = f"What is my {metric} over the last two weeks?"
+            elif " this week " in f" {period_text} ":
+                utterance = f"What is my {metric} this week?"
+            elif period == "7d":
+                utterance = f"What is my {metric} last week?"
+            else:
+                utterance = f"What is my {metric}?"
+            prior = None
+    followup = is_contextual_followup(
+        utterance,
+        allow_wellness=bool(prior and prior.get("measurement")),
+    )
+    if followup:
+        if prior is None or not prior.get("measurement"):
+            from .portal_authorization import portal_execute_authorized
+            from .portal_execution_setting import portal_execution_runtime_enabled
+
+            authorized = await portal_execution_runtime_enabled(db) and await portal_execute_authorized(db, agent_id)
+            spoken = CLARIFY_FOLLOWUP_SPEECH if authorized else UNAUTHORIZED_SPEECH
+            # A follow-up with no usable context must not reuse another session
+            # or invent a measurement.
+            return {
+                "matched": False,
+                "ambiguous": True,
+                "negated": False,
+                "reason": "followup_needs_context",
+                "matchingMethod": None,
+                "trigger": None,
+                "target": None,
+                "command": None,
+                "arguments": None,
+                "spokenResponse": spoken,
+                "handled": True,
+                "executed": False,
+                "apiAccepted": False,
+                "playerExecuted": None,
+                "dryRun": dry_run,
+                "result": None,
+                "recognizedUtterance": recognized_utterance,
+            }
+        if comparison_needs_clarification(utterance):
+            # Keep the comparison. Do not drop it or invent the other reading.
+            return {
+                "matched": False,
+                "ambiguous": True,
+                "negated": False,
+                "reason": "comparison_needs_clarification",
+                "matchingMethod": None,
+                "trigger": None,
+                "target": None,
+                "command": None,
+                "arguments": None,
+                "spokenResponse": CLARIFY_COMPARISON_SPEECH,
+                "handled": True,
+                "executed": False,
+                "apiAccepted": False,
+                "playerExecuted": None,
+                "dryRun": dry_run,
+                "result": None,
+                "recognizedUtterance": recognized_utterance,
+            }
+        utterance = resolve_followup_question(utterance, prior)
     mac = await resolve_execution_mac(db, agent_id, device_mac)
     # Isolation: only this agent's assigned, copied, and own triggers.
     scoped = await effective_triggers_for_agent(db, agent_id)
     owned = [item for item in scoped if item.get("source") in {"agent", "copied"}]
     assigned = [item for item in scoped if item.get("source") == "assigned"]
+    trivia_context = trivia_context_active(agent_id, session_id)
     owned_decision = select_trigger(
         utterance,
         owned,
         allow_ai_intent=dry_run or source == "admin_test",
+        trivia_context=trivia_context,
     )
     assigned_decision = select_trigger(
         utterance,
         assigned,
         allow_ai_intent=dry_run or source == "admin_test",
+        trivia_context=trivia_context,
     )
-    if owned_decision.get("matched"):
-        decision = owned_decision
-    elif owned_decision.get("ambiguous") or owned_decision.get("negated"):
-        decision = owned_decision
-    else:
-        decision = assigned_decision
+    decision = prefer_trigger_decision(owned_decision, assigned_decision)
     decision = resolve_calendar_information_conflict(utterance, scoped, decision)
     base = {
         "matched": bool(decision.get("matched")),
@@ -580,11 +808,43 @@ async def evaluate_utterance(
     }
     trigger = decision.get("trigger")
     if not trigger:
+        if decision.get("ambiguous") and decision.get("spokenResponse"):
+            base["handled"] = True
+            base["ambiguous"] = True
+            base["reason"] = decision.get("reason") or "ambiguous"
+            base["spokenResponse"] = decision.get("spokenResponse")
+            resolved_type = agent_type or await resolve_agent_type(db, agent_id)
+            agent_row = await db.get(AiAgent, agent_id)
+            remember_pending_clarification(
+                agent_id=agent_id,
+                session_id=session_id,
+                resident_id=await authorized_resident_id(db, agent_id, resolved_type),
+                organization_id=agent_row.organization_id if agent_row is not None else None,
+                utterance=recognized_utterance,
+            )
+            return base
         if decision.get("handled") and decision.get("spokenResponse"):
             base["handled"] = True
             base["ambiguous"] = True
             base["reason"] = decision.get("reason") or "ambiguous"
             base["spokenResponse"] = decision.get("spokenResponse")
+            return base
+        if is_portal_connectivity_question(utterance):
+            from .portal_connectivity import portal_connectivity_status
+
+            status = await portal_connectivity_status(db, agent_id, device_mac=speaking_mac)
+            base["handled"] = True
+            base["reason"] = "portal_connectivity"
+            base["spokenResponse"] = status["spokenResponse"]
+            base["portalConnectivity"] = {
+                "authorized": status["authorized"],
+                "mapped": status["mapped"],
+                "configured": status["configured"],
+                "administratorEnabled": status["administratorEnabled"],
+                "interlockEnabled": status["interlockEnabled"],
+                "runtimeEnabled": status["runtimeEnabled"],
+                "retrieved": False,
+            }
         return base
 
     base.update(
@@ -618,7 +878,15 @@ async def evaluate_utterance(
         base["reason"] = "pending_review"
         return base
 
-    if _cooldown_hit(trigger, agent_id):
+    if _cooldown_hit(trigger, agent_id, utterance, recognized_utterance):
+        if decision.get("continueConversation"):
+            # The display command is still cooling down. Spoken schedule
+            # retrieval must continue.
+            base["handled"] = False
+            base["spokenResponse"] = None
+            base["speak"] = False
+            base["reason"] = "calendar_display_and_speak"
+            return base
         base["reason"] = "cooldown"
         base["handled"] = True
         base["spokenResponse"] = trigger.get("spokenResponse") or "That command was just used."
@@ -778,6 +1046,24 @@ async def evaluate_utterance(
         elif portal_request.get("message"):
             spoken = portal_request.get("message")
         base["portalInformation"] = portal_request
+        base["recognizedUtterance"] = recognized_utterance
+        base["resolvedQuestion"] = utterance
+        if portal_request.get("status") == "completed" and portal_request.get("message"):
+            resolved_type = agent_type or await resolve_agent_type(db, agent_id)
+            agent_row = await db.get(AiAgent, agent_id)
+            remember_portal_context(
+                agent_id=agent_id,
+                session_id=session_id,
+                resident_id=await authorized_resident_id(db, agent_id, resolved_type),
+                organization_id=agent_row.organization_id if agent_row is not None else None,
+                question=utterance,
+                spoken=str(portal_request.get("message") or ""),
+                portal_result=portal_request,
+            )
+        else:
+            # A failed or incomplete retrieval must not leave the previous measurement
+            # available for a later follow-up.
+            clear_portal_context(agent_id, session_id)
         base["speak"] = bool(portal_request.get("speak")) and session_connected
         if portal_request.get("acknowledgement"):
             base["acknowledgement"] = portal_request.get("acknowledgement")
@@ -804,8 +1090,25 @@ async def evaluate_utterance(
     base["portalReport"] = ran.get("portalReport")
     base["sessionId"] = session_id
     base["agentType"] = agent_type
+    trigger_name = str((trigger or {}).get("name") or "").casefold()
+    trigger_zone = str(((trigger or {}).get("arguments") or {}).get("zone") or "").casefold()
+    if (
+        is_trivia_request(recognized_utterance, trivia_context=trivia_context)
+        or trigger_name == "trivia game"
+        or trigger_zone == "trivia"
+    ):
+        remember_trivia_context(agent_id, session_id)
+    if not isinstance(portal_request, dict) and agent_id and session_id:
+        clear_portal_context(agent_id, session_id)
+    if decision.get("continueConversation"):
+        # Calendar was displayed when authorized. Spoken schedule retrieval
+        # continues through Google Calendar grounding.
+        base["handled"] = False
+        base["spokenResponse"] = None
+        base["speak"] = False
+        base["reason"] = "calendar_display_and_speak"
     if not dry_run:
-        _mark_fire(trigger, agent_id)
+        _mark_fire(trigger, agent_id, utterance, recognized_utterance)
     await _record_history(
         db,
         trigger=trigger,

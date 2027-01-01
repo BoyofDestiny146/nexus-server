@@ -479,6 +479,11 @@ class ConnectionHandler:
                                 f"that is THEIR name, not yours.\n"
                             )
                         identity += f"If anyone asks your name, say you are {assistant}."
+                        identity += (
+                            " Never claim you accessed BridgingCare or the Portal unless a Portal "
+                            "request succeeded. Never invent resident measurements. If you do not "
+                            "have a retrieved reading, say you do not have it."
+                        )
                         user_prompt = per_agent + identity
                         self.config["prompt"] = user_prompt  # also flow through to RAG enhancement
                         agent_key = str(persona.get("agent_id") or "unbound")
@@ -497,6 +502,19 @@ class ConnectionHandler:
                     self.logger.bind(tag=TAG).warning(
                         f"careconnect persona lookup failed (non-fatal): {type(e).__name__}"
                     )
+                portal_guard = (
+                    " Never claim you accessed BridgingCare or the Portal unless a Portal "
+                    "request succeeded. Never invent resident measurements. If you do not "
+                    "have a retrieved reading, say you do not have it. Never diagnose or "
+                    "say a person is okay. Never claim information was shown or displayed "
+                    "unless a display command was accepted. If a display command was "
+                    "accepted, say the command was sent to the display. Only say the "
+                    "display changed when player execution was confirmed."
+                )
+                if portal_guard.strip() not in user_prompt:
+                    user_prompt = user_prompt + portal_guard
+                if portal_guard.strip() not in str(self.config.get("prompt") or ""):
+                    self.config["prompt"] = str(self.config.get("prompt") or "") + portal_guard
                 # careconnect: offer Revel tools only to the agent bound to the
                 # authorized Nexus MAC. Other agents stay on global nointent.
                 try:

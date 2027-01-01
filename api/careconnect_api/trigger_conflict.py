@@ -10,7 +10,11 @@ from __future__ import annotations
 from typing import Any
 
 from .command_trigger_actions import ACTION_PORTAL_REQUEST
-from .command_trigger_match import tokenize
+from .command_trigger_match import (
+    is_ambiguous_schedule_question,
+    is_calendar_display_request,
+    tokenize,
+)
 
 CLARIFY_SPEECH = (
     "Do you want me to show the calendar on the display, or tell you the appointment information?"
@@ -92,7 +96,16 @@ def classify_request_intent(utterance: str) -> str:
 
 
 def appointment_question_skips_calendar_display(utterance: str) -> bool:
-    """True when an appointment question must not fire Calendar Display."""
+    """True when a calendar question should keep spoken retrieval.
+
+    Ambiguous schedule questions still display Calendar when that trigger is
+    assigned. Spoken Google Calendar retrieval continues after the display
+    command. Explicit display requests do not skip Calendar Display.
+    """
+    if is_calendar_display_request(utterance):
+        return False
+    if is_ambiguous_schedule_question(utterance):
+        return False
     intent = classify_request_intent(utterance)
     if intent == "display":
         return False
@@ -153,6 +166,13 @@ def matching_triggers(utterance: str, triggers: list[dict[str, Any]]) -> list[di
             if matched and not negated:
                 if best is None or len(_tok(phrase)) > len(_tok(best)):
                     best = phrase
+        if best is None and is_calendar_display(trigger) and (
+            is_calendar_display_request(utterance) or is_ambiguous_schedule_question(utterance)
+        ):
+            from .command_trigger_match import _calendar_refused
+
+            if not _calendar_refused(tokenize(utterance)):
+                best = "calendar display request" if is_calendar_display_request(utterance) else "calendar schedule question"
         if best:
             hits.append({**trigger, "matchedPhrase": best})
     return hits
@@ -197,8 +217,21 @@ def resolve_calendar_information_conflict(
             "handled": True,
         }
 
-    # Calendar Display keyword phrases include "appointment". An information
-    # question must fall through so existing Google Calendar grounding can run.
+    # Ambiguous schedule questions display Calendar when that trigger is
+    # assigned, and still fall through so Google Calendar grounding can speak.
+    if calendar_hits and is_ambiguous_schedule_question(utterance):
+        winner = calendar_hits[0]
+        return {
+            **current,
+            "matched": True,
+            "ambiguous": False,
+            "reason": "calendar_display_and_speak",
+            "trigger": winner,
+            "continueConversation": True,
+        }
+
+    # Other calendar information questions fall through so Google Calendar
+    # grounding can answer without a display command.
     if calendar_hits and appointment_question_skips_calendar_display(utterance):
         return {
             **current,
@@ -209,5 +242,8 @@ def resolve_calendar_information_conflict(
             "spokenResponse": None,
             "handled": False,
         }
+
+    if current.get("matched") and is_ambiguous_schedule_question(utterance) and is_calendar_display(current.get("trigger")):
+        return {**current, "reason": "calendar_display_and_speak", "continueConversation": True}
 
     return current

@@ -71,6 +71,9 @@ _CONFIRMED_DISPLAY_MARKERS = (
     "has been displayed",
     "appeared on the display",
     "appeared on the screen",
+    "i've shown",
+    "i have shown",
+    "shown you",
 )
 _SHOWING_NOW = re.compile(r"\b(showing|shown)\b.+\bnow\b")
 _NOW_ON_DISPLAY = re.compile(r"\bnow on (the )?(display|screen)\b")

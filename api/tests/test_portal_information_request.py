@@ -237,8 +237,8 @@ def test_intent_classification_for_conflict_examples():
     assert classify_request_intent("When is my next appointment?") == "information"
     assert classify_request_intent("Show my calendar on the display.") == "display"
     assert classify_request_intent("Show my calendar on the television.") == "display"
-    assert appointment_question_skips_calendar_display("When is my next appointment?") is True
-    assert appointment_question_skips_calendar_display("What is my next appointment?") is True
+    assert appointment_question_skips_calendar_display("When is my next appointment?") is False
+    assert appointment_question_skips_calendar_display("What is my next appointment?") is False
     assert appointment_question_skips_calendar_display("Show my calendar on the television.") is False
     assert appointment_question_skips_calendar_display("Show my calendar on the display.") is False
 
@@ -420,15 +420,19 @@ async def test_calendar_display_conflict_resolution(
     assert television["handled"] is True
     assert television["trigger"]["name"] == "Calendar Display"
     assert television["command"] == "nexus_show_zone"
-    assert appointment["matched"] is False
+    assert appointment["matched"] is True
     assert appointment["handled"] is False
-    assert appointment.get("trigger") in (None, {})
+    assert appointment["trigger"]["name"] == "Calendar Display"
+    assert appointment["reason"] == "calendar_display_and_speak"
     assert appointment.get("portalInformation") in (None, {})
-    assert next_appointment["matched"] is False
+    assert next_appointment["matched"] is True
     assert next_appointment["handled"] is False
-    assert next_appointment.get("trigger") in (None, {})
-    assert today["matched"] is False
+    assert next_appointment["trigger"]["name"] == "Calendar Display"
+    assert next_appointment["reason"] == "calendar_display_and_speak"
+    assert today["matched"] is True
     assert today["handled"] is False
+    assert today["trigger"]["name"] == "Calendar Display"
+    assert today["reason"] == "calendar_display_and_speak"
     assert ambiguous["matched"] is True
     assert ambiguous["trigger"]["name"] == "Calendar Display"
 
@@ -457,8 +461,10 @@ async def test_virtual_agent_calendar_routing(
         dry_run=True,
     )
     assert appointment["agentType"] == "virtual"
-    assert appointment["matched"] is False
+    assert appointment["matched"] is True
     assert appointment["handled"] is False
+    assert appointment["trigger"]["name"] == "Calendar Display"
+    assert appointment["reason"] == "calendar_display_and_speak"
     assert display["agentType"] == "virtual"
     assert display["matched"] is True
     assert display["trigger"]["name"] == "Calendar Display"
