@@ -169,9 +169,9 @@ def matching_triggers(utterance: str, triggers: list[dict[str, Any]]) -> list[di
         if best is None and is_calendar_display(trigger) and (
             is_calendar_display_request(utterance) or is_ambiguous_schedule_question(utterance)
         ):
-            from .command_trigger_match import _utterance_negated
+            from .command_trigger_match import _utterance_refused
 
-            if not _utterance_negated(tokenize(utterance)):
+            if not _utterance_refused(tokenize(utterance)):
                 best = "calendar display request" if is_calendar_display_request(utterance) else "calendar schedule question"
         if best:
             hits.append({**trigger, "matchedPhrase": best})

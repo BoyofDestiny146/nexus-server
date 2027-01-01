@@ -49,6 +49,31 @@ def tokenize(text: str | None) -> list[str]:
     return cleaned
 
 
+_REFUSAL = {
+    "dont",
+    "don't",
+    "never",
+    "stop",
+    "cancel",
+    "wont",
+    "won't",
+    "wouldnt",
+    "wouldn't",
+    "cant",
+    "can't",
+    "cannot",
+    "didnt",
+    "didn't",
+}
+
+
+def _utterance_refused(tokens: list[str]) -> bool:
+    joined = " ".join(tokens)
+    if "do not" in joined:
+        return True
+    return any(token in _REFUSAL for token in tokens)
+
+
 def _utterance_negated(tokens: list[str]) -> bool:
     joined = " ".join(tokens)
     if "do not" in joined:
@@ -423,8 +448,6 @@ _NON_CALENDAR_SCHEDULE = {
     "medicine",
     "bus",
     "train",
-    "tv",
-    "television",
     "weather",
     "work",
     "shift",
@@ -469,7 +492,7 @@ def is_ambiguous_schedule_question(utterance: str) -> bool:
     """True for a spoken schedule question that is not an explicit display request."""
     if is_calendar_display_request(utterance) or is_display_request(utterance):
         return False
-    text, _tokens, token_set = _utterance_text(utterance)
+    text, tokens, token_set = _utterance_text(utterance)
     if token_set & {"weather", "trivia", "trirevia"}:
         return False
     if not _calendar_topic(token_set, text) and not (
@@ -478,6 +501,7 @@ def is_ambiguous_schedule_question(utterance: str) -> bool:
         return False
     asked = bool(token_set & {"what", "whats", "when", "any"})
     asked = asked or bool(token_set & {"do", "does"} and token_set & {"i", "we", "you"})
+    asked = asked or bool(tokens[:1] == ["have"] or tokens[:2] == ["do", "we"] or tokens[:2] == ["do", "i"])
     asked = asked or (utterance or "").strip().endswith("?")
     return asked
 
@@ -744,23 +768,34 @@ def select_trigger(
             natural = conversational_natural_phrase(utterance, trigger)
             if natural:
                 tokens = tokenize(utterance)
-                start = 0
+                start = None
+                metric_tokens = {
+                    "heart",
+                    "pulse",
+                    "pressure",
+                    "oxygen",
+                    "o2",
+                    "spo2",
+                    "steps",
+                    "step",
+                    "sleep",
+                    "blood",
+                    "temperature",
+                    "hrv",
+                    "activity",
+                    "caregiver",
+                    "caregivers",
+                    "briefs",
+                    "movement",
+                    "battery",
+                    "distance",
+                }
                 for index, token in enumerate(tokens):
-                    if token in {
-                        "heart",
-                        "pulse",
-                        "pressure",
-                        "oxygen",
-                        "steps",
-                        "sleep",
-                        "blood",
-                        "temperature",
-                        "hrv",
-                        "activity",
-                    }:
+                    if token in metric_tokens:
                         start = index
                         break
-                if _contains_negation_before(tokens, start):
+                refused = _utterance_refused(tokens) if start is None else _contains_negation_before(tokens, start)
+                if refused:
                     negated = True
                     trigger_negated = True
                     continue
@@ -768,12 +803,12 @@ def select_trigger(
         if trigger_negated:
             continue
         if best_phrase is None and is_calendar_display_request(utterance) and _calendar_display_trigger(trigger):
-            if _utterance_negated(tokenize(utterance)):
+            if _utterance_refused(tokenize(utterance)):
                 negated = True
                 continue
             best_phrase = "calendar display request"
         if best_phrase is None and is_ambiguous_schedule_question(utterance) and _calendar_display_trigger(trigger):
-            if _utterance_negated(tokenize(utterance)):
+            if _utterance_refused(tokenize(utterance)):
                 negated = True
                 continue
             best_phrase = "calendar schedule question"

@@ -606,10 +606,34 @@ async def evaluate_utterance(
     if prior and prior.get("pendingClarification") and not prior.get("measurement"):
         from .command_trigger_match import _mentioned_portal_metrics, tokenize
 
-        named = _mentioned_portal_metrics(tokenize(utterance)) - {"caregivers"}
-        if len(named) == 1:
+        from .command_trigger_match import (
+            is_display_request,
+            is_symptom_statement,
+            mentioned_time_period,
+            _utterance_refused,
+        )
+
+        tokens = tokenize(utterance)
+        named = _mentioned_portal_metrics(tokens) - {"caregivers"}
+        refused = _utterance_refused(tokens)
+        if (
+            len(named) == 1
+            and not refused
+            and not is_symptom_statement(utterance)
+            and not is_display_request(utterance)
+        ):
             metric = next(iter(named))
-            utterance = f"What is my {metric}?"
+            period = mentioned_time_period(utterance) or mentioned_time_period(str(prior.get("pendingClarification") or ""))
+            if metric == "distance":
+                utterance = "How far have I walked today?" if period == "today" else "How far have I walked?"
+            elif period == "today":
+                utterance = f"What is my {metric} today?"
+            elif period == "yesterday":
+                utterance = f"What is my {metric} yesterday?"
+            elif period == "7d":
+                utterance = f"What is my {metric} last week?"
+            else:
+                utterance = f"What is my {metric}?"
             prior = None
     followup = is_contextual_followup(
         utterance,

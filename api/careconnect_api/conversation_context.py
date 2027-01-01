@@ -100,6 +100,9 @@ def is_contextual_followup(utterance: str, *, allow_wellness: bool = False) -> b
     )
     remaining = f" {text} "
     found = False
+    if (allow_wellness or "that" in text.split()) and " how am i doing " in remaining:
+        remaining = remaining.replace(" how am i doing ", " ", 1)
+        found = True
     search = phrases + contextual_phrases if allow_wellness or "that" in text.split() else phrases
     for phrase in sorted(search, key=len, reverse=True):
         needle = f" {phrase} "
@@ -128,8 +131,8 @@ def is_contextual_followup(utterance: str, *, allow_wellness: bool = False) -> b
         "morning",
     }
     # "Am I okay?" is a follow-up only when the turn already refers to "that".
-    if "that" in text.split():
-        allowed.update({"am", "i", "okay"})
+    if allow_wellness or "that" in text.split():
+        allowed.update({"am", "i", "okay", "good"})
     return all(token in allowed for token in remaining.split())
 
 
@@ -240,11 +243,15 @@ def remember_portal_context(
     facts = portal_result.get("facts") if isinstance(portal_result.get("facts"), dict) else {}
     measurements = facts.get("measurements") if isinstance(facts.get("measurements"), list) else []
     rows = [item for item in measurements if isinstance(item, dict)]
+    if not rows and isinstance(facts.get("metrics"), list):
+        rows = [item for item in facts.get("metrics") if isinstance(item, dict)]
     if not rows and facts.get("metric"):
         rows = [facts]
     metrics = [str(item.get("metric") or "").strip() for item in rows if str(item.get("metric") or "").strip()]
     metric = " and ".join(metrics) if metrics else str(portal_result.get("metric") or facts.get("metric") or "").strip() or None
-    if metric is None and is_walking_distance_request(question):
+    if is_walking_distance_request(question):
+        # A steps-only Portal answer is not walking distance. Keep the follow-up
+        # on distance so a later turn cannot speak steps as distance.
         metric = "distance"
     first = rows[0] if rows else {}
     values: dict[str, Any] = {}
