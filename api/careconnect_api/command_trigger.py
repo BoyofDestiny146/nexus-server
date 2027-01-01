@@ -631,7 +631,7 @@ async def evaluate_utterance(
 
         tokens = tokenize(utterance)
         named = _mentioned_portal_metrics(tokens) - {"caregivers"}
-        if "distance" in tokens and "distance" not in named and "steps" not in tokens:
+        if tokens == ["distance"] or "walking distance" in " ".join(tokens):
             named.add("distance")
         refused = _utterance_refused(tokens)
         if (
