@@ -168,7 +168,7 @@ _PORTAL_METRIC_GROUPS: tuple[tuple[str, tuple[tuple[str, ...], ...]], ...] = (
     ("skin temperature", (("skin", "temperature"),)),
     ("room temperature", (("room", "temperature"),)),
     ("steps", (("steps",), ("step", "count"))),
-    ("distance", (("distance",), ("walking", "distance"), ("walked",))),
+    ("distance", (("walking", "distance"),)),
     ("sleep", (("sleep",),)),
     ("activity", (("activity",),)),
     ("caregivers", (("caregiver",), ("caregivers",))),
@@ -383,8 +383,8 @@ def is_walking_distance_request(utterance: str) -> bool:
     asked = asked or any(phrase in text for phrase in _INFO_PHRASES)
     if not asked:
         return False
-    if "distance" in token_set or "how far" in text:
-        return bool(token_set & {"walk", "walked", "walking", "distance"})
+    if "how far" in text:
+        return bool(token_set & {"walk", "walked", "walking"})
     return "walking distance" in text
 
 
@@ -393,11 +393,9 @@ def is_period_followup(utterance: str) -> bool:
     text = " ".join(tokenize(utterance))
     return text in {
         "so far today",
-        "today",
         "and today",
         "for today",
         "so far",
-        "this morning",
     }
 
 
@@ -417,7 +415,18 @@ def is_calendar_display_request(utterance: str) -> bool:
     if not is_display_request(utterance):
         return False
     _text, _tokens, token_set = _utterance_text(utterance)
-    return bool(token_set & {"calendar", "schedule", "appointment", "appointments"})
+    if token_set & {"weather", "trivia", "television", "tv"}:
+        return False
+    text = " ".join(tokenize(utterance))
+    return any(
+        phrase in text
+        for phrase in (
+            "my calendar",
+            "my schedule",
+            "the calendar",
+            "the schedule",
+        )
+    )
 
 
 def is_health_information_request(utterance: str) -> bool:

@@ -68,15 +68,22 @@ def is_contextual_followup(utterance: str) -> bool:
         "and last week",
         "how does that compare",
         "what was my highest",
-        "am i okay",
         "is that okay",
-        "how is that am i okay",
     )
-    return any(phrase in text for phrase in phrases)
+    if not any(phrase in text for phrase in phrases):
+        return False
+    # "Am I okay?" stays ordinary conversation unless it refers to "that".
+    return "that" in set(tokenize(utterance)) or text in {
+        "what about yesterday",
+        "and last week",
+        "what was my highest",
+    }
 
 
 def measurement_label(metric: str | None) -> str:
     key = str(metric or "").strip()
+    if " and " in key:
+        return " and ".join(measurement_label(part) for part in key.split(" and "))
     return _METRIC_LABELS.get(key, key or "measurement")
 
 
@@ -149,16 +156,32 @@ def remember_portal_context(
         return
     facts = portal_result.get("facts") if isinstance(portal_result.get("facts"), dict) else {}
     measurements = facts.get("measurements") if isinstance(facts.get("measurements"), list) else []
-    first = measurements[0] if measurements and isinstance(measurements[0], dict) else {}
-    metric = str(first.get("metric") or portal_result.get("metric") or "").strip() or None
+    rows = [item for item in measurements if isinstance(item, dict)]
+    if not rows and facts.get("metric"):
+        rows = [facts]
+    metrics = [str(item.get("metric") or "").strip() for item in rows if str(item.get("metric") or "").strip()]
+    metric = " and ".join(metrics) if metrics else str(portal_result.get("metric") or facts.get("metric") or "").strip() or None
     if metric is None and is_walking_distance_request(question):
         metric = "distance"
+    first = rows[0] if rows else {}
     values: dict[str, Any] = {}
     if first.get("systolic") is not None:
         values["systolic"] = first.get("systolic")
         values["diastolic"] = first.get("diastolic")
     elif first.get("value") is not None:
         values["value"] = first.get("value")
+    if len(rows) > 1:
+        values["measurements"] = [
+            {
+                "metric": item.get("metric"),
+                "value": item.get("value"),
+                "systolic": item.get("systolic"),
+                "diastolic": item.get("diastolic"),
+                "unit": item.get("unit"),
+                "recordedAt": item.get("recordedAt"),
+            }
+            for item in rows
+        ]
     _STORE[(agent_id, session_id)] = {
         "agentId": agent_id,
         "residentId": resident_id,

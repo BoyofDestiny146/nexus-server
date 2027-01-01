@@ -431,7 +431,13 @@ def _cooldown_hit(trigger: dict[str, Any], agent_id: str | None, utterance: str 
     # A follow-up resolves to a new Portal question. The duplicate window must
     # not block that retrieval just because the same trigger answered earlier.
     previous = _LAST_QUESTION.get(key)
-    if utterance and previous and utterance.strip() != previous:
+    conversational = any(
+        isinstance(item, dict)
+        and item.get("type") == "portal_information_request"
+        and str(item.get("requestMode") or "").strip().lower() == "conversational"
+        for item in (trigger.get("actions") or [])
+    )
+    if conversational and utterance and previous and utterance.strip() != previous:
         return False
     return True
 
@@ -595,14 +601,15 @@ async def evaluate_utterance(
             session_id=session_id,
             agent_type=agent_type,
         )
-        if prior is None:
+        if prior is None or not prior.get("measurement"):
+            from .command_trigger_match import is_period_followup
             from .portal_authorization import portal_execute_authorized
             from .portal_execution_setting import portal_execution_runtime_enabled
 
             authorized = await portal_execution_runtime_enabled(db) and await portal_execute_authorized(db, agent_id)
             spoken = CLARIFY_FOLLOWUP_SPEECH if authorized else UNAUTHORIZED_SPEECH
             # A follow-up with no usable context must not reuse another session
-            # or invent a measurement. Ask which measurement to check.
+            # or invent a measurement.
             return {
                 "matched": False,
                 "ambiguous": True,
@@ -614,23 +621,6 @@ async def evaluate_utterance(
                 "command": None,
                 "arguments": None,
                 "spokenResponse": spoken,
-                "handled": True,
-                "executed": False,
-                "apiAccepted": False,
-                "playerExecuted": None,
-                "dryRun": dry_run,
-                "result": None,
-                "recognizedUtterance": recognized_utterance,
-            }
-        if not prior.get("measurement"):
-            return {
-                "matched": False,
-                "ambiguous": True,
-                "negated": False,
-                "reason": "followup_needs_context",
-                "matchingMethod": None,
-                "trigger": None,
-                "spokenResponse": CLARIFY_FOLLOWUP_SPEECH,
                 "handled": True,
                 "executed": False,
                 "apiAccepted": False,

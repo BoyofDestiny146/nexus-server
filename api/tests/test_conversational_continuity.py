@@ -142,6 +142,35 @@ def test_walking_statement_and_symptom_stay_off_distance_request():
     ]
     walked = select_trigger("I walked very far this morning.", triggers)
     assert walked["matched"] is False
+    from careconnect_api.command_trigger_match import is_walking_distance_request
+    from careconnect_api.conversation_context import is_contextual_followup
+
+    assert is_walking_distance_request("What is the distance to the pharmacy?") is False
+    assert is_contextual_followup("Am I okay?") is False
+    assert is_contextual_followup("How was your day today?") is False
+    steps = select_trigger(
+        "How many steps did I walk?",
+        [
+            {
+                "id": "steps",
+                "name": "Latest steps",
+                "enabled": True,
+                "matchingMethod": "keyword",
+                "phrases": ["How many steps have I taken?"],
+                "libraryType": "care_wellness",
+                "commandName": "care_wellness",
+                "actions": [
+                    {
+                        "type": "portal_information_request",
+                        "requestMode": "conversational",
+                        "informationType": "latest_sensor_measurement",
+                    }
+                ],
+            }
+        ],
+    )
+    assert steps["matched"] is True
+    assert steps["trigger"]["name"] == "Latest steps"
     symptom = select_trigger("My breathing is hurting.", triggers)
     assert symptom["matched"] is True
     assert symptom["trigger"]["name"] == "Bio-Watch"
@@ -373,6 +402,15 @@ async def test_calendar_display_phrases_and_verbal_schedule(
         dry_run=True,
     )
     assert verbal["matched"] is False
+    weather_schedule = await evaluate_conversation_turn(
+        db_session,
+        utterance="Show me the weather schedule.",
+        agent_id=SOLID,
+        session_id="sess-weather-schedule",
+        device_mac=MAC,
+        dry_run=True,
+    )
+    assert (weather_schedule.get("trigger") or {}).get("name") != "Calendar Display"
     weather = await evaluate_conversation_turn(
         db_session,
         utterance="I'm good, what's the weather look like?",
@@ -391,6 +429,56 @@ async def test_calendar_display_phrases_and_verbal_schedule(
     )
     assert weather["trigger"]["name"] == "Weather Trigger"
     assert trivia["trigger"]["name"] == "Trivia Game"
+
+
+def test_structured_and_combined_facts_keep_followup_topic():
+    from careconnect_api.conversation_context import (
+        _STORE,
+        remember_portal_context,
+        resolve_followup_question,
+    )
+
+    remember_portal_context(
+        agent_id=SOLID,
+        session_id="sess-facts",
+        resident_id="resident-a",
+        organization_id="org-a",
+        question="What's my heart rate?",
+        spoken="Your recorded heart rate was 72.",
+        portal_result={
+            "facts": {
+                "metric": "heartRate",
+                "value": 72,
+                "unit": "bpm",
+                "recordedAt": "2026-12-28T15:30:00Z",
+            }
+        },
+    )
+    stored = _STORE[(SOLID, "sess-facts")]
+    assert stored["measurement"] == "heartRate"
+    assert "heart rate" in resolve_followup_question("What about yesterday?", stored)
+
+    remember_portal_context(
+        agent_id=SOLID,
+        session_id="sess-both",
+        resident_id="resident-a",
+        organization_id="org-a",
+        question="What's my blood pressure and heart rate?",
+        spoken="Your recorded readings are available.",
+        portal_result={
+            "facts": {
+                "measurements": [
+                    {"metric": "bloodPressure", "systolic": 120, "diastolic": 80, "unit": "mmHg"},
+                    {"metric": "heartRate", "value": 72, "unit": "bpm"},
+                ]
+            }
+        },
+    )
+    combined = _STORE[(SOLID, "sess-both")]
+    assert combined["measurement"] == "bloodPressure and heartRate"
+    rewritten = resolve_followup_question("And last week?", combined)
+    assert "blood pressure" in rewritten
+    assert "heart rate" in rewritten
 
 
 def test_prompt_forbids_false_display_and_okay_claims():

@@ -578,7 +578,7 @@ def _mock_conversational(request: dict[str, Any]) -> tuple[int | None, Any, str 
     mentions_heart = any(token in lowered for token in ("heart rate", "pulse", "heartrate"))
     mentions_oxygen = any(token in lowered for token in ("oxygen", "spo2", "o2", "saturation"))
     mentions_pressure = "blood pressure" in lowered
-    mentions_distance = any(token in lowered for token in ("walking distance", "how far", "walked"))
+    mentions_distance = any(token in lowered for token in ("walking distance", "how far"))
     pressure = metrics.get(("j_style", "bloodPressure"))
     distance = metrics.get(("j_style", "distance"))
     if mentions_pressure and pressure and ("compare" in lowered or "last week" in lowered or "week" in lowered):
