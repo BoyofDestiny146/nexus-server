@@ -369,8 +369,20 @@ async def run_trigger_actions(
         elif action_type == ACTION_PORTAL:
             result = await _portal_information(db, agent_id=agent_id, action=action, utterance=utterance)
         elif action_type == ACTION_PORTAL_REQUEST:
+            from .command_trigger_match import is_walking_distance_request, mentioned_time_period
             from .portal_information_request import execute_portal_information_request
 
+            metric = action.get("metric")
+            period = action.get("period")
+            if (
+                str(action.get("requestMode") or "").strip().lower() == "conversational"
+                and is_walking_distance_request(utterance)
+            ):
+                # distance is a supported BridgingCare J-Style metric. Do not
+                # substitute steps, and do not invent a conversion.
+                metric = metric or "distance"
+                if not period and mentioned_time_period(utterance) == "today":
+                    period = "today"
             result = await execute_portal_information_request(
                 db,
                 agent_id=agent_id,
@@ -379,14 +391,14 @@ async def run_trigger_actions(
                 agent_type=agent_type,
                 session_connected=session_connected,
                 dry_run=dry_run,
-                metric=action.get("metric"),
+                metric=metric,
                 sensor_type=action.get("sensorType"),
                 registered_device_id=action.get("registeredDeviceId") or action.get("deviceId"),
                 device_mac=speaking_mac,
                 request_mode=action.get("requestMode"),
                 question=utterance,
                 include_latest=action.get("includeLatest") if "includeLatest" in action else None,
-                period=action.get("period"),
+                period=period,
                 period_from=action.get("periodFrom"),
                 period_to=action.get("periodTo"),
             )

@@ -15,6 +15,10 @@ from .portal_information_metrics import (
 from .resident_speech import looks_like_provider_error, safe_resident_text
 
 UNAVAILABLE_SPEECH = "The portal information is unavailable right now."
+DISTANCE_UNAVAILABLE_SPEECH = (
+    "I could not retrieve a recorded walking distance. "
+    "I will not use steps as walking distance."
+)
 OUTDATED_PREFIX = "This measurement is outdated. "
 FORBIDDEN_SPEECH = ("healthy", "normal", "stable", "concerning", "diagnos", "reassur")
 
@@ -208,6 +212,37 @@ def speech_from_validated_response(
         return None, "empty_report"
     safe = _safe(spoken)
     return (safe, None) if safe else (None, "unsafe_speech")
+
+
+def _fact_metrics(body: dict[str, Any]) -> set[str]:
+    facts = body.get("facts") if isinstance(body.get("facts"), dict) else {}
+    found: set[str] = set()
+    for key in ("measurements", "metrics"):
+        rows = facts.get(key)
+        if not isinstance(rows, list):
+            continue
+        for item in rows:
+            if isinstance(item, dict) and str(item.get("metric") or "").strip():
+                found.add(str(item.get("metric")).strip())
+    metric = str(facts.get("metric") or "").strip()
+    if metric:
+        found.add(metric)
+    return found
+
+
+def walking_distance_speech(question: str, body: dict[str, Any], spoken: str | None) -> str | None:
+    """Keep a walking-distance answer on recorded distance. Never convert steps."""
+    from .command_trigger_match import is_walking_distance_request
+
+    if not is_walking_distance_request(question):
+        return spoken
+    metrics = _fact_metrics(body)
+    spoken_text = str(spoken or "")
+    if "distance" in metrics and "step" not in spoken_text.casefold():
+        return spoken
+    if "distance" in metrics and "distance" in spoken_text.casefold():
+        return spoken
+    return DISTANCE_UNAVAILABLE_SPEECH
 
 
 def conversational_speech_from_validated_response(body: dict[str, Any]) -> tuple[str | None, str | None]:

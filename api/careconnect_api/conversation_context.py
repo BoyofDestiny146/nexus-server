@@ -39,17 +39,39 @@ _METRIC_LABELS = {
 }
 
 _STORE: dict[tuple[str, str], dict[str, Any]] = {}
+_TRIVIA_STORE: dict[tuple[str, str], float] = {}
 
 
 def clear_conversation_context(agent_id: str | None = None, session_id: str | None = None) -> None:
     if agent_id and session_id:
         _STORE.pop((agent_id, session_id), None)
+        _TRIVIA_STORE.pop((agent_id, session_id), None)
         return
     if agent_id:
         for key in [item for item in _STORE if item[0] == agent_id]:
             _STORE.pop(key, None)
+        for key in [item for item in _TRIVIA_STORE if item[0] == agent_id]:
+            _TRIVIA_STORE.pop(key, None)
         return
     _STORE.clear()
+    _TRIVIA_STORE.clear()
+
+
+def remember_trivia_context(agent_id: str | None, session_id: str | None) -> None:
+    if agent_id and session_id:
+        _TRIVIA_STORE[(agent_id, session_id)] = time.time()
+
+
+def trivia_context_active(agent_id: str | None, session_id: str | None) -> bool:
+    if not agent_id or not session_id:
+        return False
+    stamped = _TRIVIA_STORE.get((agent_id, session_id))
+    if stamped is None:
+        return False
+    if time.time() - float(stamped) > CONTEXT_TTL_S:
+        _TRIVIA_STORE.pop((agent_id, session_id), None)
+        return False
+    return True
 
 
 def is_contextual_followup(utterance: str) -> bool:
@@ -69,6 +91,11 @@ def is_contextual_followup(utterance: str) -> bool:
         "how does that compare",
         "what was my highest",
         "is that okay",
+        "is that good",
+        "how am i doing",
+        "should i do more",
+        "am i doing okay",
+        "am i doing good",
     )
     remaining = f" {text} "
     found = False
@@ -135,6 +162,12 @@ def resolve_followup_question(utterance: str, context: dict[str, Any]) -> str:
         return f"What was my {label} yesterday?"
     if "better" in text:
         return f"Is my latest recorded {label} better than the earlier recorded {label}?"
+    if "okay" in text or "good" in text or "doing" in text or "more" in text:
+        return (
+            f"Explain my latest recorded {label}. "
+            "Report only the recorded measurement and when it was taken. "
+            "Do not say whether the person is okay."
+        )
     if is_period_followup(utterance) or "today" in text:
         if label == "walking distance":
             return "How far have I walked so far today?"

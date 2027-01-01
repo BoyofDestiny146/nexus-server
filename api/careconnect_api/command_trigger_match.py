@@ -258,6 +258,8 @@ _DISPLAY_PHRASES = (
     "on the screen",
     "on the television",
     "on the tv",
+    "let me see",
+    "let me look",
 )
 _SYMPTOM_TOKENS = {
     "hurting",
@@ -366,7 +368,12 @@ def _utterance_text(utterance: str) -> tuple[str, list[str], set[str]]:
 
 def is_display_request(utterance: str) -> bool:
     text, _tokens, token_set = _utterance_text(utterance)
-    return bool(token_set & _DISPLAY_TOKENS) or any(phrase in text for phrase in _DISPLAY_PHRASES)
+    if bool(token_set & _DISPLAY_TOKENS) or any(phrase in text for phrase in _DISPLAY_PHRASES):
+        return True
+    # "See my calendar" is a display request. "I see" is not.
+    if "see" in token_set and token_set & {"calendar", "schedule", "appointment", "appointments"}:
+        return True
+    return False
 
 
 def is_symptom_statement(utterance: str) -> bool:
@@ -415,7 +422,7 @@ def is_calendar_display_request(utterance: str) -> bool:
     if not is_display_request(utterance):
         return False
     _text, _tokens, token_set = _utterance_text(utterance)
-    if token_set & {"weather", "trivia"}:
+    if token_set & {"weather", "trivia", "trirevia"}:
         return False
     text = " ".join(tokenize(utterance))
     return any(
@@ -425,8 +432,55 @@ def is_calendar_display_request(utterance: str) -> bool:
             "my schedule",
             "the calendar",
             "the schedule",
+            "my appointment",
+            "my appointments",
+            "the appointment",
+            "the appointments",
         )
-    )
+    ) or bool(token_set & {"calendar", "schedule", "appointment", "appointments"})
+
+
+def is_ambiguous_schedule_question(utterance: str) -> bool:
+    """True for a spoken schedule question that is not an explicit display request."""
+    if is_calendar_display_request(utterance) or is_display_request(utterance):
+        return False
+    _text, _tokens, token_set = _utterance_text(utterance)
+    if token_set & {"weather", "trivia", "trirevia"}:
+        return False
+    if not (token_set & {"calendar", "schedule", "scheduled", "appointment", "appointments", "meeting", "meetings"}):
+        return False
+    asked = bool(token_set & {"what", "whats", "when", "do", "does", "any", "have"})
+    asked = asked or (utterance or "").strip().endswith("?")
+    return asked
+
+
+_TRIVIA_TOKENS = {"trivia", "trirevia"}
+_TRIVIA_CONTEXT_TOKENS = {"tvio"}
+_TRIVIA_PLAY_TOKENS = {"play", "game", "show", "start"}
+
+
+def is_trivia_request(utterance: str, *, trivia_context: bool = False) -> bool:
+    """True for a trivia request. ASR aliases stay limited and contextual.
+
+    ``trirevia`` is an observed recognition of trivia. ``Tvio`` matches only
+    after a trivia-related turn. Unrestricted fuzzy matching is not used.
+    """
+    _text, _tokens, token_set = _utterance_text(utterance)
+    if token_set & _TRIVIA_TOKENS:
+        return True
+    if trivia_context and token_set & _TRIVIA_CONTEXT_TOKENS and (token_set & _TRIVIA_PLAY_TOKENS or "want" in token_set):
+        return True
+    return False
+
+
+def _trivia_display_trigger(trigger: dict[str, Any]) -> bool:
+    if not _trigger_is_display(trigger):
+        return False
+    arguments = trigger.get("arguments") if isinstance(trigger.get("arguments"), dict) else {}
+    zone = str(arguments.get("zone") or trigger.get("zoneName") or "").strip().casefold()
+    name = str(trigger.get("name") or "").casefold()
+    phrases = " ".join(str(item) for item in (trigger.get("phrases") or [])).casefold()
+    return zone == "trivia" or name == "trivia game" or "trivia" in phrases
 
 
 def is_health_information_request(utterance: str) -> bool:
@@ -601,6 +655,7 @@ def select_trigger(
     triggers: list[dict[str, Any]],
     *,
     allow_ai_intent: bool = False,
+    trivia_context: bool = False,
 ) -> dict[str, Any]:
     """Choose one trigger or report no match / ambiguity.
 
@@ -652,6 +707,10 @@ def select_trigger(
                 best_phrase = natural
         if best_phrase is None and is_calendar_display_request(utterance) and _calendar_display_trigger(trigger):
             best_phrase = "calendar display request"
+        if best_phrase is None and is_ambiguous_schedule_question(utterance) and _calendar_display_trigger(trigger):
+            best_phrase = "calendar schedule question"
+        if best_phrase is None and is_trivia_request(utterance, trivia_context=trivia_context) and _trivia_display_trigger(trigger):
+            best_phrase = "trivia request"
         if best_phrase is None and is_walking_distance_request(utterance) and _distance_portal_trigger(trigger):
             best_phrase = "walking distance request"
         if best_phrase is None:

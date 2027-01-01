@@ -588,8 +588,11 @@ async def evaluate_utterance(
         load_conversation_context,
         remember_pending_clarification,
         remember_portal_context,
+        remember_trivia_context,
         resolve_followup_question,
+        trivia_context_active,
     )
+    from .command_trigger_match import is_trivia_request
     from .conversation_triggers import authorized_resident_id, resolve_agent_type
     from .models import AiAgent
     from .portal_information_request import UNAUTHORIZED_SPEECH
@@ -635,15 +638,18 @@ async def evaluate_utterance(
     scoped = await effective_triggers_for_agent(db, agent_id)
     owned = [item for item in scoped if item.get("source") in {"agent", "copied"}]
     assigned = [item for item in scoped if item.get("source") == "assigned"]
+    trivia_context = trivia_context_active(agent_id, session_id)
     owned_decision = select_trigger(
         utterance,
         owned,
         allow_ai_intent=dry_run or source == "admin_test",
+        trivia_context=trivia_context,
     )
     assigned_decision = select_trigger(
         utterance,
         assigned,
         allow_ai_intent=dry_run or source == "admin_test",
+        trivia_context=trivia_context,
     )
     decision = prefer_trigger_decision(owned_decision, assigned_decision)
     decision = resolve_calendar_information_conflict(utterance, scoped, decision)
@@ -939,6 +945,21 @@ async def evaluate_utterance(
     base["portalReport"] = ran.get("portalReport")
     base["sessionId"] = session_id
     base["agentType"] = agent_type
+    trigger_name = str((trigger or {}).get("name") or "").casefold()
+    trigger_zone = str(((trigger or {}).get("arguments") or {}).get("zone") or "").casefold()
+    if (
+        is_trivia_request(recognized_utterance, trivia_context=trivia_context)
+        or trigger_name == "trivia game"
+        or trigger_zone == "trivia"
+    ):
+        remember_trivia_context(agent_id, session_id)
+    if decision.get("continueConversation"):
+        # Calendar was displayed when authorized. Spoken schedule retrieval
+        # continues through Google Calendar grounding.
+        base["handled"] = False
+        base["spokenResponse"] = None
+        base["speak"] = False
+        base["reason"] = "calendar_display_and_speak"
     if not dry_run:
         _mark_fire(trigger, agent_id, utterance)
     await _record_history(

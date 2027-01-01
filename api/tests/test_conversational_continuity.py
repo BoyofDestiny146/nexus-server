@@ -158,6 +158,8 @@ def test_walking_statement_and_symptom_stay_off_distance_request():
     assert is_contextual_followup("How does that compare for last week?") is True
     assert is_contextual_followup("And last week I am okay") is False
     assert is_contextual_followup("What about yesterday I am okay") is False
+    assert is_contextual_followup("Is that okay, how am I doing?") is True
+    assert is_contextual_followup("Is that good, should I do more?") is True
     from careconnect_api.conversation_context import resolve_followup_question
 
     highest = resolve_followup_question(
@@ -438,7 +440,10 @@ async def test_calendar_display_phrases_and_verbal_schedule(
         device_mac=MAC,
         dry_run=True,
     )
-    assert verbal["matched"] is False
+    assert verbal["matched"] is True
+    assert verbal["trigger"]["name"] == "Calendar Display"
+    assert verbal["handled"] is False
+    assert verbal["reason"] == "calendar_display_and_speak"
     weather_schedule = await evaluate_conversation_turn(
         db_session,
         utterance="Show me the weather schedule.",
