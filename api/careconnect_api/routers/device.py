@@ -243,13 +243,15 @@ async def set_device_identity(
 
     if payload.alias is not None:
         raw = payload.alias.strip()
-        if raw:
-            name = normalize_agent_name(raw)
-            if name is None:
-                raise APIException(400, "invalid device name")
-            dev.alias = name
-        else:
-            dev.alias = None
+        current = (dev.alias or "").strip()
+        if raw != current:
+            if raw:
+                name = normalize_agent_name(raw)
+                if name is None:
+                    raise APIException(400, "invalid device name")
+                dev.alias = name
+            else:
+                dev.alias = None
 
     if payload.deviceCategory is not None:
         category = normalize_category(payload.deviceCategory)
@@ -259,8 +261,10 @@ async def set_device_identity(
                 "invalid device category",
                 data={"supported": sorted(DEVICE_CATEGORIES)},
             )
-        dev.device_category = category
-        dev.category_locked = 1
+        current_category = (dev.device_category or "").strip()
+        if category != current_category or not dev.category_locked:
+            dev.device_category = category
+            dev.category_locked = 1
 
     dev.updater = user.id
     dev.update_date = func.now()
@@ -327,7 +331,15 @@ async def list_all_devices(
         base = base.where(cond)
         count_base = count_base.where(cond)
 
-    category_key = normalize_category(category) if category else None
+    category_key = None
+    if category and category.strip():
+        category_key = normalize_category(category)
+        if category_key is None:
+            raise APIException(
+                400,
+                "invalid device category",
+                data={"supported": sorted(DEVICE_CATEGORIES)},
+            )
     if category_key == "unknown":
         unknown_cond = or_(
             AiDevice.device_category.is_(None),

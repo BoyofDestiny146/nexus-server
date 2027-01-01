@@ -65,6 +65,8 @@ test("Solid Agents pool shows category filter and identity fields", () => {
   assert.match(devicesPage, /deviceCategoryLabel/);
   assert.match(devicesPage, /unassigned/);
   assert.match(devicesPage, /\/admin\/device\/\$\{d.id\}\/identity/);
+  assert.match(devicesPage, /Keep current category/);
+  assert.doesNotMatch(devicesPage, /d\.deviceCategory \|\| "unknown"/);
   assert.match(devicesPage, /d\.appVersion/);
   assert.match(devicesPage, /title="Solid Agents"/);
   assert.match(deviceRouter, /category: str \| None = Query/);

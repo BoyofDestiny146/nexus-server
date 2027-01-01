@@ -82,6 +82,29 @@ def test_validators_stay_in_lockstep():
     }
 
 
+def test_reported_firmware_wins_over_commissioning_version():
+    class Row:
+        alias = None
+        requested_name = None
+        device_category = None
+        category_locked = 0
+        app_version = None
+
+    from careconnect_api.device_registration import apply_registration_fields
+
+    row = Row()
+    apply_registration_fields(
+        row,
+        {
+            "agent_name": "Betty",
+            "device_category": "thirdreality",
+            "firmware_version": "1.0.0",
+        },
+        firmware_fallback="2.0.0",
+    )
+    assert row.app_version == "2.0.0"
+
+
 def test_invalid_and_wifi_metadata_are_dropped():
     parsed = registration_from_payload(
         {
@@ -424,6 +447,57 @@ async def test_admin_can_correct_name_and_category(
     )
     assert again.alias == "Henry"
     assert again.device_category == "m5stack"
+
+
+@pytest.mark.asyncio
+async def test_name_only_correction_does_not_lock_legacy_category(
+    client: AsyncClient, admin_token: str, db_session: AsyncSession
+):
+    legacy = await ensure_watcher_device(
+        db_session, "02:00:00:00:00:12", touch_last_connected=True
+    )
+    legacy_id = legacy.id
+    legacy.alias = "Room #1"
+    await db_session.commit()
+    name_only = await client.patch(
+        f"/api/admin/device/{legacy_id}/identity",
+        json={"alias": "Front Desk"},
+        headers=_auth(admin_token),
+    )
+    assert name_only.json()["code"] == 0, name_only.json()
+    db_session.expire_all()
+    stored = (
+        await db_session.execute(select(AiDevice).where(AiDevice.id == legacy_id))
+    ).scalar_one()
+    assert stored.alias == "Front Desk"
+    assert stored.device_category is None
+    assert not stored.category_locked
+
+    # Resubmitting the current unrestricted alias must not block a category save.
+    stored.alias = "Room #1"
+    await db_session.commit()
+    preserved = await client.patch(
+        f"/api/admin/device/{legacy_id}/identity",
+        json={"alias": "Room #1", "deviceCategory": "m5stack"},
+        headers=_auth(admin_token),
+    )
+    body = preserved.json()
+    assert body["code"] == 0, body
+    assert body["data"]["alias"] == "Room #1"
+    assert body["data"]["deviceCategory"] == "m5stack"
+    assert body["data"]["categoryLocked"] is True
+
+
+@pytest.mark.asyncio
+async def test_invalid_category_filter_is_rejected(
+    client: AsyncClient, admin_token: str
+):
+    resp = await client.get(
+        "/api/admin/device/all?category=toaster",
+        headers=_auth(admin_token),
+    )
+    body = resp.json()
+    assert body["code"] == 400, body
 
 
 @pytest.mark.asyncio

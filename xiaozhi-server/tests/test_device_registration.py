@@ -106,8 +106,9 @@ class DeviceRegistrationWiringTests(unittest.TestCase):
         self.assertIn("registration", [a.arg for a in names["ensure_watcher_device"].args.args])
         self.assertIn("registration", [a.arg for a in names["record_ota_checkin"].args.args])
         self.assertIn("_apply_registration_sql", src)
-        self.assertIn("Administrator alias is intentionally unused", src)
+        self.assertIn("concurrent administrator", src)
         self.assertIn("pymysql.err.IntegrityError", src)
+        self.assertIn("Do not let optional", src)
 
 
 if __name__ == "__main__":

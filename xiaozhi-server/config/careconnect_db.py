@@ -240,7 +240,13 @@ def record_ota_checkin(mac_address: str, app_version=None, registration=None) ->
                         """,
                         (now, now, row[0]),
                     )
-                _apply_registration_sql(cur, row[0], registration, version)
+                # The OTA application.version already stored above is the
+                # version the device reported. Do not let optional
+                # commissioning firmware_version replace it.
+                metadata = dict(registration or {})
+                if version:
+                    metadata.pop("firmware_version", None)
+                _apply_registration_sql(cur, row[0], metadata or None)
             return True
         finally:
             conn.close()
@@ -250,7 +256,14 @@ def record_ota_checkin(mac_address: str, app_version=None, registration=None) ->
 
 
 def _apply_registration_sql(cur, device_id: str, registration=None, firmware_fallback=None) -> None:
-    """Apply validated registration metadata. Fail-open if columns are absent."""
+    """Fill empty registration fields. Fail-open if columns are absent.
+
+    Writes only the new values, and only when the stored field is still empty
+    (category also requires an unlocked row). Does not read-modify-write the
+    current alias, category, or firmware, so a concurrent administrator
+    correction or OTA version update is not overwritten. A reported firmware
+    version wins over optional commissioning firmware_version.
+    """
     try:
         from config.device_registration import (
             normalize_firmware_version,
@@ -259,46 +272,37 @@ def _apply_registration_sql(cur, device_id: str, registration=None, firmware_fal
     except Exception:
         return
     parsed = parse_device_registration(registration) if registration else {}
-    firmware = parsed.get("firmware_version") or normalize_firmware_version(
-        firmware_fallback
-    )
+    reported = normalize_firmware_version(firmware_fallback)
+    firmware = reported or parsed.get("firmware_version")
+    suggested = parsed.get("agent_name")
+    category = parsed.get("device_category")
+    if not suggested and not category and not firmware:
+        return
     try:
-        cur.execute(
-            """
-            SELECT alias, requested_name, device_category, category_locked, app_version
-              FROM ai_device
-             WHERE id = %s
-             LIMIT 1
-            """,
-            (device_id,),
-        )
-        row = cur.fetchone()
-        if not row:
-            return
-        alias, requested_name, device_category, category_locked, app_version = row
-        new_requested = requested_name
-        new_category = device_category
-        new_firmware = app_version
-        suggested = parsed.get("agent_name")
-        if suggested and not (requested_name or "").strip():
-            new_requested = suggested
-        category = parsed.get("device_category")
-        locked = bool(category_locked or 0)
-        if category and not locked and not (device_category or "").strip():
-            new_category = category
+        assignments = []
+        params = []
+        if suggested:
+            assignments.append(
+                "requested_name = CASE "
+                "WHEN requested_name IS NULL OR requested_name = '' THEN %s "
+                "ELSE requested_name END"
+            )
+            params.append(suggested)
+        if category:
+            assignments.append(
+                "device_category = CASE "
+                "WHEN (category_locked IS NULL OR category_locked = 0) "
+                "AND (device_category IS NULL OR device_category = '') THEN %s "
+                "ELSE device_category END"
+            )
+            params.append(category)
         if firmware:
-            new_firmware = firmware
-        # Administrator alias is intentionally unused here and never written.
-        _ = alias
+            assignments.append("app_version = %s")
+            params.append(firmware)
+        params.append(device_id)
         cur.execute(
-            """
-            UPDATE ai_device
-               SET requested_name = %s,
-                   device_category = %s,
-                   app_version = %s
-             WHERE id = %s
-            """,
-            (new_requested, new_category, new_firmware, device_id),
+            "UPDATE ai_device SET " + ", ".join(assignments) + " WHERE id = %s",
+            tuple(params),
         )
     except Exception as e:
         log.warning(
@@ -399,7 +403,7 @@ def ensure_watcher_device(mac_address: str, registration=None) -> bool:
                         )
                         ensured_id = device_id
                         log.info("watcher updated mac=%s", shown)
-                if ensured_id:
+                if ensured_id and registration:
                     _apply_registration_sql(cur, ensured_id, registration)
             return True
         finally:

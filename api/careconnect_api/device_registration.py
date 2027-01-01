@@ -145,8 +145,10 @@ def apply_registration_fields(
     supplied. Does not bind agent_id or grant privileges.
     """
     parsed = parse_device_registration(registration) if registration else {}
-    firmware = parsed.get("firmware_version") or normalize_firmware_version(
-        firmware_fallback
+    # A version the device already reported (OTA application.version) wins
+    # over optional commissioning firmware_version.
+    firmware = normalize_firmware_version(firmware_fallback) or parsed.get(
+        "firmware_version"
     )
     if firmware:
         device.app_version = firmware

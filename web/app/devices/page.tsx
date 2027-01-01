@@ -137,29 +137,38 @@ function IdentityCell({
   onSaved: () => void;
 }) {
   const display = companionDisplayName(d);
+  const storedCategory = (d.deviceCategory || "").toString();
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState(display);
-  const [categoryDraft, setCategoryDraft] = useState(
-    (d.deviceCategory || "unknown").toString(),
-  );
+  const [categoryDraft, setCategoryDraft] = useState(storedCategory);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   function begin() {
-    setNameDraft(display);
-    setCategoryDraft((d.deviceCategory || "unknown").toString());
+    setNameDraft((d.alias || "").trim() || display);
+    setCategoryDraft(storedCategory);
     setErr(null);
     setEditing(true);
   }
 
   async function save() {
     if (busy) return;
+    const currentAlias = (d.alias || "").trim();
+    const nextAlias = nameDraft.trim();
+    const body: { alias?: string | null; deviceCategory?: string } = {};
+    if (nextAlias !== currentAlias) {
+      body.alias = nextAlias || null;
+    }
+    if (categoryDraft && categoryDraft !== storedCategory) {
+      body.deviceCategory = categoryDraft;
+    }
+    if (!body.alias && body.alias !== null && !body.deviceCategory) {
+      setEditing(false);
+      return;
+    }
     setBusy(true); setErr(null);
     try {
-      await apiPatch(`/admin/device/${d.id}/identity`, {
-        alias: nameDraft.trim() || null,
-        deviceCategory: categoryDraft,
-      });
+      await apiPatch(`/admin/device/${d.id}/identity`, body);
       setEditing(false);
       onSaved();
     } catch (e) {
@@ -209,6 +218,7 @@ function IdentityCell({
         disabled={busy}
         aria-label="Device category"
       >
+        <option value="">Keep current category</option>
         {DEVICE_CATEGORY_OPTIONS.map((opt) => (
           <option key={opt.value} value={opt.value}>{opt.label}</option>
         ))}
