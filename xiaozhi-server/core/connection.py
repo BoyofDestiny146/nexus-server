@@ -505,7 +505,11 @@ class ConnectionHandler:
                 portal_guard = (
                     " Never claim you accessed BridgingCare or the Portal unless a Portal "
                     "request succeeded. Never invent resident measurements. If you do not "
-                    "have a retrieved reading, say you do not have it."
+                    "have a retrieved reading, say you do not have it. Never diagnose or "
+                    "say a person is okay. Never claim information was shown or displayed "
+                    "unless a display command was accepted. If a display command was "
+                    "accepted, say the command was sent to the display. Only say the "
+                    "display changed when player execution was confirmed."
                 )
                 if portal_guard.strip() not in user_prompt:
                     user_prompt = user_prompt + portal_guard

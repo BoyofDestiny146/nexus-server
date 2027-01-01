@@ -168,6 +168,7 @@ _PORTAL_METRIC_GROUPS: tuple[tuple[str, tuple[tuple[str, ...], ...]], ...] = (
     ("skin temperature", (("skin", "temperature"),)),
     ("room temperature", (("room", "temperature"),)),
     ("steps", (("steps",), ("step", "count"))),
+    ("distance", (("distance",), ("walking", "distance"), ("walked",))),
     ("sleep", (("sleep",),)),
     ("activity", (("activity",),)),
     ("caregivers", (("caregiver",), ("caregivers",))),
@@ -373,11 +374,59 @@ def is_symptom_statement(utterance: str) -> bool:
     return bool(token_set & _SYMPTOM_TOKENS)
 
 
+def is_walking_distance_request(utterance: str) -> bool:
+    """True for a question about recorded walking distance. Statements stay conversational."""
+    text, tokens, token_set = _utterance_text(utterance)
+    if not tokens or is_display_request(utterance) or is_symptom_statement(utterance):
+        return False
+    asked = bool(token_set & _INFO_TOKENS) or (utterance or "").strip().endswith("?")
+    asked = asked or any(phrase in text for phrase in _INFO_PHRASES)
+    if not asked:
+        return False
+    if "distance" in token_set or "how far" in text:
+        return bool(token_set & {"walk", "walked", "walking", "distance"})
+    return "walking distance" in text
+
+
+def is_period_followup(utterance: str) -> bool:
+    """True when the utterance only supplies a period for an earlier question."""
+    text = " ".join(tokenize(utterance))
+    return text in {
+        "so far today",
+        "today",
+        "and today",
+        "for today",
+        "so far",
+        "this morning",
+    }
+
+
+def followup_measurement_question(previous: str, followup: str) -> str:
+    """Keep the earlier measurement question and add today's period."""
+    base = str(previous or "").strip().rstrip(".?")
+    period = "today" if "today" in set(tokenize(followup)) or "so far" in " ".join(tokenize(followup)) else ""
+    if not period:
+        period = " ".join(tokenize(followup))
+    if period and period not in base.casefold():
+        return f"{base} {period}?"
+    return previous.strip()
+
+
+def is_calendar_display_request(utterance: str) -> bool:
+    """Display calendar or schedule. A verbal appointment question is not a display request."""
+    if not is_display_request(utterance):
+        return False
+    _text, _tokens, token_set = _utterance_text(utterance)
+    return bool(token_set & {"calendar", "schedule", "appointment", "appointments"})
+
+
 def is_health_information_request(utterance: str) -> bool:
     text, tokens, token_set = _utterance_text(utterance)
     if not tokens or is_display_request(utterance):
         return False
-    metrics = _mentioned_portal_metrics(tokens)
+    if is_walking_distance_request(utterance):
+        return True
+    metrics = _mentioned_portal_metrics(tokens) - {"distance"}
     caregiver = bool(token_set & _CAREGIVER_TOKENS)
     extra_health = bool(token_set & {"temperature", "hrv", "steps", "sleep", "activity", "pulse", "pressure"})
     if not metrics and not caregiver and not extra_health:
@@ -459,6 +508,30 @@ def conversational_natural_phrase(utterance: str, trigger: dict[str, Any]) -> st
     if metrics and phrase_metrics and not (metrics & phrase_metrics):
         return None
     return "natural information request"
+
+
+def _calendar_display_trigger(trigger: dict[str, Any]) -> bool:
+    if not _trigger_is_display(trigger):
+        return False
+    arguments = trigger.get("arguments") if isinstance(trigger.get("arguments"), dict) else {}
+    zone = str(arguments.get("zone") or trigger.get("zoneName") or "").strip().casefold()
+    name = str(trigger.get("name") or "").casefold()
+    return zone == "calendar" or name == "calendar display"
+
+
+def _distance_portal_trigger(trigger: dict[str, Any]) -> bool:
+    if not _trigger_is_conversational_portal(trigger):
+        return False
+    if _conversational_information_type(trigger) != "latest_sensor_measurement":
+        return False
+    phrases = " ".join(str(item) for item in (trigger.get("phrases") or [])).casefold()
+    if "distance" in phrases or "walk" in phrases:
+        return True
+    # Live library 14 has no distance trigger. Conversational mode sends the
+    # full question, and the Portal contract supports the distance metric.
+    # Prefer a latest trigger. Do not use a week, comparison, or steps trigger,
+    # and do not estimate distance from steps.
+    return str(trigger.get("name") or "").casefold() == "latest activity"
 
 
 def _mentioned_portal_metrics(utter_tokens: list[str]) -> set[str]:
@@ -543,6 +616,14 @@ def select_trigger(
         for phrase in phrases:
             if not isinstance(phrase, str):
                 continue
+            # Bio-Watch keyword "far" collides with walking questions, "so far",
+            # and ordinary statements. Keep real symptom statements on Care & Wellness.
+            if (
+                _trigger_is_care_report(trigger)
+                and tokenize(phrase) == ["far"]
+                and not is_symptom_statement(utterance)
+            ):
+                continue
             matched, phrase_negated = phrase_matches(utterance, phrase, method if method != MATCH_AI_INTENT else MATCH_KEYWORD)
             if not matched:
                 continue
@@ -560,6 +641,10 @@ def select_trigger(
                     negated = True
                     continue
                 best_phrase = natural
+        if best_phrase is None and is_calendar_display_request(utterance) and _calendar_display_trigger(trigger):
+            best_phrase = "calendar display request"
+        if best_phrase is None and is_walking_distance_request(utterance) and _distance_portal_trigger(trigger):
+            best_phrase = "walking distance request"
         if best_phrase is None:
             continue
         hits.append(

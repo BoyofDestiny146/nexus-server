@@ -54,6 +54,7 @@ _SAFE_RESULT_KEYS = {
 }
 
 _LAST_FIRE: dict[tuple[str, str], float] = {}
+_LAST_QUESTION: dict[tuple[str, str], str] = {}
 _DUPLICATE_WINDOW_SECONDS = 2.0
 
 
@@ -417,19 +418,30 @@ def _fire_key(trigger: dict[str, Any], agent_id: str | None) -> tuple[str, str]:
     return (str(trigger.get("id") or ""), agent_id or "")
 
 
-def _cooldown_hit(trigger: dict[str, Any], agent_id: str | None) -> bool:
+def _cooldown_hit(trigger: dict[str, Any], agent_id: str | None, utterance: str | None = None) -> bool:
     if not trigger.get("id"):
         return False
     seconds = max(int(trigger.get("cooldownSeconds") or 0), _DUPLICATE_WINDOW_SECONDS)
-    last = _LAST_FIRE.get(_fire_key(trigger, agent_id))
+    key = _fire_key(trigger, agent_id)
+    last = _LAST_FIRE.get(key)
     if last is None:
         return False
-    return (time.time() - last) < seconds
+    if (time.time() - last) >= seconds:
+        return False
+    # A follow-up resolves to a new Portal question. The duplicate window must
+    # not block that retrieval just because the same trigger answered earlier.
+    previous = _LAST_QUESTION.get(key)
+    if utterance and previous and utterance.strip() != previous:
+        return False
+    return True
 
 
-def _mark_fire(trigger: dict[str, Any], agent_id: str | None) -> None:
+def _mark_fire(trigger: dict[str, Any], agent_id: str | None, utterance: str | None = None) -> None:
     if trigger.get("id"):
-        _LAST_FIRE[_fire_key(trigger, agent_id)] = time.time()
+        key = _fire_key(trigger, agent_id)
+        _LAST_FIRE[key] = time.time()
+        if utterance:
+            _LAST_QUESTION[key] = utterance.strip()
 
 
 def _reject_unsafe_args(arguments: dict[str, Any]) -> None:
@@ -562,6 +574,72 @@ async def evaluate_utterance(
     from .trigger_conflict import resolve_calendar_information_conflict
 
     speaking_mac = normalize_mac(device_mac) if device_mac else None
+    recognized_utterance = utterance
+    from .conversation_context import (
+        CLARIFY_FOLLOWUP_SPEECH,
+        clear_conversation_context,
+        is_contextual_followup,
+        load_conversation_context,
+        remember_pending_clarification,
+        remember_portal_context,
+        resolve_followup_question,
+    )
+    from .conversation_triggers import authorized_resident_id, resolve_agent_type
+    from .models import AiAgent
+    from .portal_information_request import UNAUTHORIZED_SPEECH
+
+    if is_contextual_followup(utterance):
+        prior = await load_conversation_context(
+            db,
+            agent_id=agent_id,
+            session_id=session_id,
+            agent_type=agent_type,
+        )
+        if prior is None:
+            from .portal_authorization import portal_execute_authorized
+            from .portal_execution_setting import portal_execution_runtime_enabled
+
+            authorized = await portal_execution_runtime_enabled(db) and await portal_execute_authorized(db, agent_id)
+            spoken = CLARIFY_FOLLOWUP_SPEECH if authorized else UNAUTHORIZED_SPEECH
+            # A follow-up with no usable context must not reuse another session
+            # or invent a measurement. Ask which measurement to check.
+            return {
+                "matched": False,
+                "ambiguous": True,
+                "negated": False,
+                "reason": "followup_needs_context",
+                "matchingMethod": None,
+                "trigger": None,
+                "target": None,
+                "command": None,
+                "arguments": None,
+                "spokenResponse": spoken,
+                "handled": True,
+                "executed": False,
+                "apiAccepted": False,
+                "playerExecuted": None,
+                "dryRun": dry_run,
+                "result": None,
+                "recognizedUtterance": recognized_utterance,
+            }
+        if not prior.get("measurement"):
+            return {
+                "matched": False,
+                "ambiguous": True,
+                "negated": False,
+                "reason": "followup_needs_context",
+                "matchingMethod": None,
+                "trigger": None,
+                "spokenResponse": CLARIFY_FOLLOWUP_SPEECH,
+                "handled": True,
+                "executed": False,
+                "apiAccepted": False,
+                "playerExecuted": None,
+                "dryRun": dry_run,
+                "result": None,
+                "recognizedUtterance": recognized_utterance,
+            }
+        utterance = resolve_followup_question(utterance, prior)
     mac = await resolve_execution_mac(db, agent_id, device_mac)
     # Isolation: only this agent's assigned, copied, and own triggers.
     scoped = await effective_triggers_for_agent(db, agent_id)
@@ -604,6 +682,15 @@ async def evaluate_utterance(
             base["ambiguous"] = True
             base["reason"] = decision.get("reason") or "ambiguous"
             base["spokenResponse"] = decision.get("spokenResponse")
+            resolved_type = agent_type or await resolve_agent_type(db, agent_id)
+            agent_row = await db.get(AiAgent, agent_id)
+            remember_pending_clarification(
+                agent_id=agent_id,
+                session_id=session_id,
+                resident_id=await authorized_resident_id(db, agent_id, resolved_type),
+                organization_id=agent_row.organization_id if agent_row is not None else None,
+                utterance=recognized_utterance,
+            )
             return base
         if decision.get("handled") and decision.get("spokenResponse"):
             base["handled"] = True
@@ -660,7 +747,7 @@ async def evaluate_utterance(
         base["reason"] = "pending_review"
         return base
 
-    if _cooldown_hit(trigger, agent_id):
+    if _cooldown_hit(trigger, agent_id, utterance):
         base["reason"] = "cooldown"
         base["handled"] = True
         base["spokenResponse"] = trigger.get("spokenResponse") or "That command was just used."
@@ -820,6 +907,22 @@ async def evaluate_utterance(
         elif portal_request.get("message"):
             spoken = portal_request.get("message")
         base["portalInformation"] = portal_request
+        base["recognizedUtterance"] = recognized_utterance
+        base["resolvedQuestion"] = utterance
+        if portal_request.get("status") == "completed" and portal_request.get("message"):
+            resolved_type = agent_type or await resolve_agent_type(db, agent_id)
+            agent_row = await db.get(AiAgent, agent_id)
+            remember_portal_context(
+                agent_id=agent_id,
+                session_id=session_id,
+                resident_id=await authorized_resident_id(db, agent_id, resolved_type),
+                organization_id=agent_row.organization_id if agent_row is not None else None,
+                question=utterance,
+                spoken=str(portal_request.get("message") or ""),
+                portal_result=portal_request,
+            )
+        elif portal_request.get("status") in {"unauthorized", "failed"}:
+            clear_conversation_context(agent_id, session_id)
         base["speak"] = bool(portal_request.get("speak")) and session_connected
         if portal_request.get("acknowledgement"):
             base["acknowledgement"] = portal_request.get("acknowledgement")
@@ -847,7 +950,7 @@ async def evaluate_utterance(
     base["sessionId"] = session_id
     base["agentType"] = agent_type
     if not dry_run:
-        _mark_fire(trigger, agent_id)
+        _mark_fire(trigger, agent_id, utterance)
     await _record_history(
         db,
         trigger=trigger,

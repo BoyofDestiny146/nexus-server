@@ -123,6 +123,14 @@ SYNTHETIC_FACTS: dict[tuple[str, str], dict[str, Any]] = {
                 device_type="j_style",
                 registered_device_id="SYNTH-JSTYLE-1",
             ),
+            ("j_style", "distance"): _fact(
+                "distance",
+                value=820,
+                unit="recorded",
+                recorded_at="2026-12-28T15:30:00Z",
+                device_type="j_style",
+                registered_device_id="SYNTH-JSTYLE-1",
+            ),
             ("j_style", "activity"): _fact(
                 "activity",
                 value=820,
@@ -569,6 +577,35 @@ def _mock_conversational(request: dict[str, Any]) -> tuple[int | None, Any, str 
     heart = metrics.get(("j_style", "heartRate"))
     mentions_heart = any(token in lowered for token in ("heart rate", "pulse", "heartrate"))
     mentions_oxygen = any(token in lowered for token in ("oxygen", "spo2", "o2", "saturation"))
+    mentions_pressure = "blood pressure" in lowered
+    mentions_distance = any(token in lowered for token in ("walking distance", "how far", "walked"))
+    pressure = metrics.get(("j_style", "bloodPressure"))
+    distance = metrics.get(("j_style", "distance"))
+    if mentions_pressure and pressure and ("compare" in lowered or "last week" in lowered or "week" in lowered):
+        facts = _conversational_facts(pressure, intent="comparison", period="7d")
+        body = build_success_response(request, facts)
+        body["spoken"] = "Your recorded blood pressure this week is similar to last week, near 120 over 80."
+        return 200, body, None
+    if mentions_pressure and pressure and "yesterday" in lowered:
+        facts = _conversational_facts(pressure, intent="history", period="yesterday")
+        body = build_success_response(request, facts)
+        body["spoken"] = "Your recorded blood pressure yesterday was 120 over 80."
+        return 200, body, None
+    if mentions_pressure and pressure and "highest" in lowered:
+        facts = _conversational_facts(pressure, intent="history", period="7d")
+        body = build_success_response(request, facts)
+        body["spoken"] = "Your highest recorded blood pressure in the available history was 120 over 80."
+        return 200, body, None
+    if mentions_pressure and pressure:
+        facts = _conversational_facts(pressure, intent="latest")
+        body = build_success_response(request, facts)
+        body["spoken"] = "Your latest recorded blood pressure was 120 over 80."
+        return 200, body, None
+    if mentions_distance and distance:
+        facts = _conversational_facts(distance, intent="latest")
+        body = build_success_response(request, facts)
+        body["spoken"] = "Your latest recorded walking distance is 820."
+        return 200, body, None
     if (("explain" in lowered or "compare" in lowered or " and " in lowered) and mentions_heart and mentions_oxygen and heart and spo2):
         facts = {
             "requestMode": "conversational",
