@@ -110,7 +110,10 @@ def _calendar_refused(tokens: list[str]) -> bool:
     for index, token in enumerate(tokens):
         if token not in {"see", "look"}:
             continue
-        window = _permission_filtered(tokens[max(0, index - _NEGATION_WINDOW) : index])
+        window = tokens[max(0, index - _NEGATION_WINDOW) : index]
+        if any(item in {"trivia", "trirevia", "weather", "tvio"} for item in window):
+            window = []
+        window = _permission_filtered(window)
         if "do not" in " ".join(window) or any(item in _REFUSAL or item in {"no", "not", "never"} for item in window):
             return True
     return False
@@ -544,7 +547,14 @@ def is_calendar_display_request(utterance: str) -> bool:
         return False
     asked = bool(token_set & {"when", "what", "whats", "did", "have", "has", "can", "could", "do", "does"})
     asked = asked or (utterance or "").strip().endswith("?")
-    see_display = "see" in token_set and not asked
+    see_display = not asked and (
+        "see my calendar" in text
+        or "see the calendar" in text
+        or "see my schedule" in text
+        or "see the schedule" in text
+        or "want to see" in text
+        or "like to see" in text
+    )
     display = (
         is_display_request(utterance)
         or "let me see" in text

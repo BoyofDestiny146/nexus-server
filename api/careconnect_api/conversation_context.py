@@ -171,9 +171,18 @@ def resolve_followup_question(utterance: str, context: dict[str, Any]) -> str:
             return f"What was my highest recorded {label} {period}?"
         return f"What was my highest recorded {label}?"
     if "compare" in text:
+        if "this week" in text and "last week" in text:
+            return f"How does my {label} this week compare to last week?"
         if period:
             return f"How does my {label} compare to {period}?"
         return f"How does my {label} compare to last week?"
+    if "better" in text:
+        if period:
+            return (
+                f"Is my recorded {label} {period} better than the earlier recorded {label}? "
+                "Report only the recorded measurements and when they were taken."
+            )
+        return f"Is my latest recorded {label} better than the earlier recorded {label}?"
     if period == "this week":
         if label == "walking distance":
             return "How far have I walked this week?"
@@ -188,8 +197,6 @@ def resolve_followup_question(utterance: str, context: dict[str, Any]) -> str:
         return f"How does my {label} compare to last week?"
     if period == "yesterday":
         return f"What was my {label} yesterday?"
-    if "better" in text:
-        return f"Is my latest recorded {label} better than the earlier recorded {label}?"
     if is_period_followup(utterance) or period == "today":
         if label == "walking distance":
             return "How far have I walked so far today?"

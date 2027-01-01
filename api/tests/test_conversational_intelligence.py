@@ -108,6 +108,20 @@ def test_ted_followups_and_signage_phrases_are_classified():
     assert is_calendar_display_request("Let me see my calendar.") is True
     assert is_calendar_display_request("See my calendar.") is True
     assert is_calendar_display_request("I want to see my schedule.") is True
+    assert is_calendar_display_request("I see my appointment is tomorrow.") is False
+    assert is_calendar_display_request("See you at my appointment.") is False
+    better_week = resolve_followup_question(
+        "Is that better this week?",
+        {"measurement": "bloodPressure"},
+    )
+    assert "better" in better_week
+    assert "this week" in better_week
+    both_weeks = resolve_followup_question(
+        "How does that compare this week to last week?",
+        {"measurement": "bloodPressure"},
+    )
+    assert "this week" in both_weeks
+    assert "last week" in both_weeks
     this_week = resolve_followup_question(
         "How does that compare this week?",
         {"measurement": "bloodPressure"},
@@ -611,6 +625,8 @@ def test_bugbot_refusal_scope_keeps_the_asked_request():
     assert select_trigger("Show my calendar, not sure.", calendar_triggers)["matched"] is True
     assert select_trigger("See my calendar.", calendar_triggers)["matched"] is True
     assert select_trigger("I want to see my schedule.", calendar_triggers)["matched"] is True
+    assert select_trigger("Don't play trivia. See my calendar.", calendar_triggers)["matched"] is True
+    assert is_calendar_display_request("I see my appointment is tomorrow.") is False
     assert select_trigger("I don't want to see my schedule.", calendar_triggers)["matched"] is False
     assert is_health_information_request("No problem, how is my heart this morning?") is True
     assert select_trigger("No problem, what's my heart rate?", heart)["matched"] is True
