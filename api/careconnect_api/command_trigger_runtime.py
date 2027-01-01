@@ -381,8 +381,9 @@ async def run_trigger_actions(
                 # distance is a supported BridgingCare J-Style metric. Do not
                 # substitute steps, and do not invent a conversion.
                 metric = metric or "distance"
-                if not period:
-                    period = mentioned_time_period(utterance)
+                mentioned = mentioned_time_period(utterance)
+                if not period and mentioned in {"latest", "today", "yesterday", "24h", "7d", "14d", "30d"}:
+                    period = mentioned
             result = await execute_portal_information_request(
                 db,
                 agent_id=agent_id,

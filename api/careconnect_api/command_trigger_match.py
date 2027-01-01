@@ -68,9 +68,6 @@ _REFUSAL = {
 
 
 def _calendar_refused(tokens: list[str]) -> bool:
-    joined = " ".join(tokens)
-    if "do not" in joined or any(token in _REFUSAL for token in tokens):
-        return True
     for index, token in enumerate(tokens):
         if token not in {"show", "display", "open", "put"}:
             continue
@@ -81,7 +78,10 @@ def _calendar_refused(tokens: list[str]) -> bool:
             if "do not" in " ".join(window):
                 return True
             window = [item for item in window if item != "not"]
-        if any(item in {"no", "not", "never"} for item in window):
+        if "do not" in " ".join(window) or any(item in _REFUSAL or item in {"no", "not"} for item in window):
+            return True
+        later = tokens[index + 1 :]
+        if "do not" in " ".join(later) or any(item in {"dont", "don't", "never", "stop"} for item in later):
             return True
     return False
 
@@ -360,7 +360,7 @@ def mentioned_time_period(utterance: str) -> str | None:
         return "14d"
     if "last three days" in text or "last 3 days" in text:
         return "3d"
-    if "last week" in text or "past week" in text or "this week" in text:
+    if "last week" in text or "past week" in text or (" this week " in f" {text} " and "weekend" not in text):
         return "7d"
     if "yesterday" in token_set:
         return "yesterday"
@@ -382,6 +382,8 @@ def is_historical_measurement_request(utterance: str) -> bool:
 def prefers_history_trigger(utterance: str) -> bool:
     """Prefer week and history triggers. Yesterday and today stay on the latest trigger."""
     period = mentioned_time_period(utterance)
+    if period in {"today", "yesterday", "latest"}:
+        return False
     if period in {"7d", "14d"}:
         return True
     _text, _tokens, token_set = _utterance_text(utterance)
@@ -819,6 +821,8 @@ def select_trigger(
                             start = index
                             break
                 refused = _utterance_refused(tokens) if start is None else _contains_negation_before(tokens, start)
+                if refused and start is not None and "not sure" in " ".join(tokens[max(0, start - _NEGATION_WINDOW) : start]):
+                    refused = _utterance_refused(tokens[max(0, start - _NEGATION_WINDOW) : start])
                 if refused and not is_walking_distance_request(utterance):
                     negated = True
                     trigger_negated = True
