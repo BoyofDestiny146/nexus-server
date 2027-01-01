@@ -152,6 +152,20 @@ def test_walking_statement_and_symptom_stay_off_distance_request():
     assert is_contextual_followup("And last week too?") is True
     assert is_contextual_followup("What was my highest then?") is True
     assert is_contextual_followup("How is that, am I okay?") is True
+    assert is_contextual_followup("How is that? What about yesterday?") is True
+    assert is_contextual_followup("How is that for today?") is True
+    assert is_contextual_followup("How is that right now?") is True
+    assert is_contextual_followup("How does that compare for last week?") is True
+    assert is_contextual_followup("And last week I am okay") is False
+    assert is_contextual_followup("What about yesterday I am okay") is False
+    from careconnect_api.conversation_context import resolve_followup_question
+
+    highest = resolve_followup_question(
+        "What was my highest last week?",
+        {"measurement": "bloodPressure"},
+    )
+    assert "highest" in highest
+    assert "compare" not in highest
     from careconnect_api.command_trigger_match import is_calendar_display_request
 
     assert is_calendar_display_request("Show me my calendar on the TV.") is True

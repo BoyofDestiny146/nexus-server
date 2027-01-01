@@ -70,22 +70,27 @@ def is_contextual_followup(utterance: str) -> bool:
         "what was my highest",
         "is that okay",
     )
-    matched = next((phrase for phrase in phrases if phrase in text), None)
-    if matched is None:
+    remaining = f" {text} "
+    found = False
+    for phrase in sorted(phrases, key=len, reverse=True):
+        needle = f" {phrase} "
+        while needle in remaining:
+            remaining = remaining.replace(needle, " ", 1)
+            found = True
+    if not found:
         return False
-    leftover = text.replace(matched, " ", 1)
     allowed = {
         "please",
         "thanks",
         "then",
         "too",
         "also",
-        "am",
-        "i",
-        "okay",
         "and",
         "so",
         "to",
+        "for",
+        "right",
+        "now",
         "last",
         "week",
         "today",
@@ -93,9 +98,10 @@ def is_contextual_followup(utterance: str) -> bool:
         "this",
         "morning",
     }
-    # Extra words are allowed only when they keep the same follow-up.
-    # "Am I okay?" alone is not a follow-up phrase.
-    return all(token in allowed for token in leftover.split())
+    # "Am I okay?" is a follow-up only when the turn already refers to "that".
+    if "that" in text.split():
+        allowed.update({"am", "i", "okay"})
+    return all(token in allowed for token in remaining.split())
 
 
 def measurement_label(metric: str | None) -> str:
@@ -108,12 +114,16 @@ def measurement_label(metric: str | None) -> str:
 def resolve_followup_question(utterance: str, context: dict[str, Any]) -> str:
     label = measurement_label(str(context.get("measurement") or ""))
     text = " ".join(tokenize(utterance))
+    if "highest" in text:
+        if "last week" in text:
+            return f"What was my highest recorded {label} last week?"
+        if "yesterday" in text:
+            return f"What was my highest recorded {label} yesterday?"
+        return f"What was my highest recorded {label}?"
     if "compare" in text or "last week" in text:
         return f"How does my {label} compare to last week?"
     if "yesterday" in text:
         return f"What was my {label} yesterday?"
-    if "highest" in text:
-        return f"What was my highest recorded {label}?"
     if "better" in text:
         return f"Is my latest recorded {label} better than the earlier recorded {label}?"
     if is_period_followup(utterance) or "today" in text:
