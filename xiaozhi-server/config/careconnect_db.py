@@ -872,6 +872,102 @@ def _private_knowledge_search_url(mac_address: str) -> str:
     return f"{_careconnect_api_origin()}/api/internal/device/{encoded}/private-knowledge-search"
 
 
+def _unwrap_internal(data: dict | None) -> dict | None:
+    if isinstance(data, dict) and data.get("code") not in (None, 0):
+        return None
+    if isinstance(data, dict) and isinstance(data.get("data"), dict):
+        return data["data"]
+    if isinstance(data, dict):
+        return data
+    return None
+
+
+def sync_device_profile_import(mac_address: str) -> dict | None:
+    """Ask the API to re-check the authorized profile. Fail-open. No content logs."""
+    token = _token()
+    mac = (mac_address or "").strip()
+    if not token or not mac:
+        return None
+    encoded = quote(mac, safe=":")
+    try:
+        resp = httpx.post(
+            f"{_careconnect_api_origin()}/api/internal/device/{encoded}/profile-import-sync",
+            headers={"X-Internal-Token": token},
+            timeout=_knowledge_search_timeout(),
+        )
+        if resp.status_code >= 400:
+            log.warning("profile import sync http=%s mac=%s", resp.status_code, _display_mac(mac))
+            return None
+        return _unwrap_internal(resp.json())
+    except Exception as e:
+        log.warning("careconnect_db.sync_device_profile_import failed (non-fatal): %s", type(e).__name__)
+        return None
+
+
+def prepare_device_first_encounter(
+    mac_address: str,
+    utterance: str,
+    *,
+    trigger_handled: bool = False,
+    connection_only: bool = False,
+) -> dict | None:
+    token = _token()
+    mac = (mac_address or "").strip()
+    if not token or not mac:
+        return None
+    encoded = quote(mac, safe=":")
+    try:
+        resp = httpx.post(
+            f"{_careconnect_api_origin()}/api/internal/device/{encoded}/first-encounter-turn",
+            json={
+                "utterance": (utterance or "")[:1024],
+                "triggerHandled": bool(trigger_handled),
+                "connectionOnly": bool(connection_only),
+            },
+            headers={"X-Internal-Token": token},
+            timeout=_knowledge_search_timeout(),
+        )
+        if resp.status_code >= 400:
+            log.warning("first encounter http=%s mac=%s", resp.status_code, _display_mac(mac))
+            return None
+        return _unwrap_internal(resp.json())
+    except Exception as e:
+        log.warning("careconnect_db.prepare_device_first_encounter failed (non-fatal): %s", type(e).__name__)
+        return None
+
+
+def mark_device_first_encounter_queued(mac_address: str) -> None:
+    token = _token()
+    mac = (mac_address or "").strip()
+    if not token or not mac:
+        return
+    encoded = quote(mac, safe=":")
+    try:
+        httpx.post(
+            f"{_careconnect_api_origin()}/api/internal/device/{encoded}/first-encounter-queued",
+            headers={"X-Internal-Token": token},
+            timeout=_knowledge_search_timeout(),
+        )
+    except Exception as e:
+        log.warning("first encounter queued notify failed (non-fatal): %s", type(e).__name__)
+
+
+def mark_device_first_encounter_delivered(mac_address: str) -> None:
+    token = _token()
+    mac = (mac_address or "").strip()
+    if not token or not mac:
+        return
+    encoded = quote(mac, safe=":")
+    try:
+        httpx.post(
+            f"{_careconnect_api_origin()}/api/internal/device/{encoded}/first-encounter-delivered",
+            headers={"X-Internal-Token": token},
+            timeout=_knowledge_search_timeout(),
+        )
+    except Exception as e:
+        log.warning("first encounter delivered notify failed (non-fatal): %s", type(e).__name__)
+
+
 def search_device_private_knowledge(
     mac_address: str,
     query: str,

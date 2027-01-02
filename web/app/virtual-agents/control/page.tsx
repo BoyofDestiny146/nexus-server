@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { AgentTriggersPanel } from "@/components/AgentTriggersPanel";
 import { AgentPortalPanel } from "@/components/AgentPortalPanel";
 import { AgentPrivateKnowledgePanel } from "@/components/AgentPrivateKnowledgePanel";
+import { AgentProfileImportPanel } from "@/components/AgentProfileImportPanel";
 import {
   AUTHENTICATION_STATUS,
   INTEGRATION_PRODUCT,
@@ -463,6 +464,10 @@ function ControlView() {
 
             <Section kicker="Private Client Knowledge">
               <AgentPrivateKnowledgePanel kind="virtual" agentId={model.id} />
+            </Section>
+
+            <Section kicker="Profile Import & First Encounter">
+              <AgentProfileImportPanel kind="virtual" agentId={model.id} />
             </Section>
 
             <Section kicker="Triggers">

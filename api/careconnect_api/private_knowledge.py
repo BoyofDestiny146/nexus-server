@@ -680,11 +680,16 @@ async def retrieve_companion_records(
             .limit(MAX_SCAN)
         )
     ).scalars().all()
+    from .personal_profile_import import imported_profile_usable, is_imported_profile_record
+
+    imported_usable = await imported_profile_usable(db, client_id, organization_id)
     ranked: list[tuple[int, CcPrivateKnowledgeRecord]] = []
     for row in rows:
         if _org(row.organization_id) != _org(organization_id):
             continue
         if row.source_type == "ai_inference":
+            continue
+        if is_imported_profile_record(row) and not imported_usable:
             continue
         score = _score(query, row)
         if score <= 0 and query.strip():
@@ -726,6 +731,9 @@ async def retrieve_for_solid_device(
         return {"allowed": False, "reason": "library_disabled", "clientId": client.id, "results": []}
     if _org(client.organization_id) != _org(library.organization_id):
         return {"allowed": False, "reason": "organization_mismatch", "clientId": client.id, "results": []}
+    from .personal_profile_import import prepare_imported_knowledge
+
+    await prepare_imported_knowledge(db, client.id, reason="solid_retrieval")
     results = await retrieve_companion_records(
         db,
         client_id=client.id,
@@ -760,6 +768,9 @@ async def retrieve_for_virtual_agent(
     library = await db.get(CcPrivateClientLibrary, client.id)
     if library is None or not library.enabled:
         return {"allowed": False, "reason": "library_disabled", "clientId": client.id, "results": []}
+    from .personal_profile_import import prepare_imported_knowledge
+
+    await prepare_imported_knowledge(db, client.id, reason="virtual_retrieval")
     results = await retrieve_companion_records(
         db,
         client_id=client.id,
@@ -807,4 +818,9 @@ async def delete_client_private_knowledge(db: AsyncSession, client_id: str) -> N
     row = await db.get(CcPrivateClientLibrary, client_id)
     if row is not None:
         await db.delete(row)
+    from .models import CcClientProfileImport
+
+    import_row = await db.get(CcClientProfileImport, client_id)
+    if import_row is not None:
+        await db.delete(import_row)
     await db.flush()

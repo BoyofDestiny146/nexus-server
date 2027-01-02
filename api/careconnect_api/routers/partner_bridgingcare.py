@@ -187,14 +187,34 @@ async def sam_conversation(
                 log.exception("sam session persist failed")
             return result
     private_section = ""
+    encounter_section = ""
     if virtual_agent_id and question.strip():
         try:
-            from ..private_knowledge import format_grounding_section, retrieve_for_virtual_agent
+            from ..first_encounter import prepare_first_encounter_turn
+            from ..private_knowledge import (
+                format_grounding_section,
+                resolve_virtual_assignment,
+                retrieve_for_virtual_agent,
+            )
 
             retrieved = await retrieve_for_virtual_agent(db, virtual_agent_id, question.strip())
             private_section = format_grounding_section(list(retrieved.get("results") or []))
+            _binding, agent, client = await resolve_virtual_assignment(db, virtual_agent_id)
+            if client is not None:
+                encounter = await prepare_first_encounter_turn(
+                    db,
+                    client_id=client.id,
+                    utterance=question.strip(),
+                    companion_name=(agent.bot_name or agent.agent_name or "") if agent else "",
+                    trigger_handled=False,
+                )
+                encounter_section = str(encounter.get("instructions") or "")
+            await db.commit()
         except Exception:
-            private_section = ""
+            private_section = private_section or ""
+            encounter_section = ""
+    if encounter_section:
+        private_section = (private_section + "\n\n" + encounter_section).strip()
     result = await handle_sam_conversation(
         payload,
         search=search,

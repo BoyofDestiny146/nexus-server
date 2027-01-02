@@ -437,6 +437,14 @@ class ConnectionHandler:
             # Optional device_registration arrives later on hello / OTA and
             # uses the same persist path. Connect-time upsert stays MAC-only
             # so legacy firmware keeps registering.
+            try:
+                from config.careconnect_db import sync_device_profile_import
+
+                sync_device_profile_import(self.device_id or "")
+            except Exception as sync_error:
+                self.logger.bind(tag=TAG).warning(
+                    f"profile import sync failed (non-fatal): {type(sync_error).__name__}"
+                )
         except Exception as e:
             self.logger.bind(tag=TAG).warning(
                 f"careconnect watcher register failed (non-fatal): {e}"
@@ -1053,11 +1061,41 @@ class ConnectionHandler:
                 search=search_device_private_knowledge,
                 logger=self.logger.bind(tag=TAG),
             )
-            return grounded
+            return self._cc_ground_first_encounter(query, grounded)
         except Exception as exc:
             try:
                 self.logger.bind(tag=TAG).warning(
                     f"private knowledge grounding failed (non-fatal): {type(exc).__name__}"
+                )
+            except Exception:
+                pass
+            return self._cc_ground_first_encounter(query, original)
+
+    def _cc_ground_first_encounter(self, query: str, messages: list) -> list:
+        """Offer First Encounter guidance on an eligible human turn. Fail-open."""
+        original = messages
+        try:
+            from core.first_encounter_grounding import ground_first_encounter_messages
+            from config.careconnect_db import (
+                mark_device_first_encounter_queued,
+                prepare_device_first_encounter,
+            )
+
+            grounded, meta = ground_first_encounter_messages(
+                mac=self.device_id or "",
+                query=query,
+                messages=messages,
+                prepare=prepare_device_first_encounter,
+                logger=self.logger.bind(tag=TAG),
+            )
+            if meta.get("applied"):
+                self.cc_first_encounter_active = True
+                mark_device_first_encounter_queued(self.device_id or "")
+            return grounded
+        except Exception as exc:
+            try:
+                self.logger.bind(tag=TAG).warning(
+                    f"first encounter grounding failed (non-fatal): {type(exc).__name__}"
                 )
             except Exception:
                 pass

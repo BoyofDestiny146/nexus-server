@@ -151,6 +151,11 @@ class Settings(BaseSettings):
     # Live POST stays false until Ted authorizes integration testing.
     bridgingcare_portal_information_execute_enabled: bool = False
     bridgingcare_portal_information_url: str = ""
+    # Getting to Know You personal-profile pull. Default off. This development
+    # phase uses synthetic responses and must not call the live endpoint.
+    bridgingcare_personal_profile_execute_enabled: bool = False
+    bridgingcare_personal_profile_url: str = ""
+    nexus_personal_profile_secret_file: Path = CFG_DIR / "nexus-personal-profile-secret-absent"
     # Dedicated Portal information secret. Never the assessment ingest key.
     # Do not auto-create. Missing file fails closed when live POST is enabled.
     nexus_portal_information_secret_file: Path = CFG_DIR / "nexus-portal-information-secret-absent"

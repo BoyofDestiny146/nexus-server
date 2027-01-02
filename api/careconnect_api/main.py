@@ -129,6 +129,7 @@ from .routers import command_triggers as command_triggers_router  # noqa: E402
 from .routers import portal_authorization as portal_authorization_router  # noqa: E402
 from .routers import portal_execution_setting as portal_execution_setting_router  # noqa: E402
 from .routers import private_knowledge as private_knowledge_router  # noqa: E402
+from .routers import profile_import as profile_import_router  # noqa: E402
 
 app.include_router(user_router.router, prefix="/api")
 # Registered before /agent/{agent_id} so /agent/virtual is not treated as a client id.
@@ -161,6 +162,7 @@ app.include_router(command_triggers_router.router, prefix="/api")
 app.include_router(portal_authorization_router.router, prefix="/api")
 app.include_router(portal_execution_setting_router.router, prefix="/api")
 app.include_router(private_knowledge_router.router, prefix="/api")
+app.include_router(profile_import_router.router, prefix="/api")
 
 
 @app.get("/readyz")

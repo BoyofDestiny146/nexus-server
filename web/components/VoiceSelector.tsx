@@ -20,6 +20,7 @@ import { Modal } from "@/components/Modal";
 import { AgentTriggersPanel } from "@/components/AgentTriggersPanel";
 import { AgentPortalPanel } from "@/components/AgentPortalPanel";
 import { AgentPrivateKnowledgePanel } from "@/components/AgentPrivateKnowledgePanel";
+import { AgentProfileImportPanel } from "@/components/AgentProfileImportPanel";
 import type { AgentDetail, AgentPersonality, DevicePersonalityAssignment, DeviceVoice, VoiceCatalog } from "@/lib/types";
 import { PERSONALITY_SECTION_ORDER } from "@/lib/types";
 import { groupedVoiceOptions, voiceLabel } from "@/lib/voiceCatalog";
@@ -400,6 +401,7 @@ export function VoiceSelector({ mac, deviceId, agentId, onDeleted, open, onClose
               <>
                 <AgentPortalPanel agentId={agentId} />
                 <AgentPrivateKnowledgePanel kind="solid" deviceId={deviceId} />
+                <AgentProfileImportPanel kind="solid" deviceId={deviceId} />
                 <AgentTriggersPanel agentId={agentId} />
               </>
             )}
@@ -484,6 +486,9 @@ export function VoiceSelector({ mac, deviceId, agentId, onDeleted, open, onClose
             </div>
             <div className="flex flex-col gap-1 min-w-0">
               <AgentPrivateKnowledgePanel kind="solid" deviceId={deviceId} />
+            </div>
+            <div className="flex flex-col gap-1 min-w-0">
+              <AgentProfileImportPanel kind="solid" deviceId={deviceId} />
             </div>
             <div className="flex flex-col gap-1 min-w-0">
               <div className="text-[10px] uppercase tracking-[0.12em] text-slate-muted font-medium">

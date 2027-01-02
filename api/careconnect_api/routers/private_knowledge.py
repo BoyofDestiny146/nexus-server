@@ -312,6 +312,7 @@ async def internal_solid_private_search(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     result = await retrieve_for_solid_device(db, mac, payload.query, payload.limit)
+    await db.commit()
     return {
         "allowed": result.get("allowed"),
         "reason": result.get("reason"),
@@ -332,6 +333,7 @@ async def internal_virtual_private_search(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     result = await retrieve_for_virtual_agent(db, agent_id, payload.query, payload.limit)
+    await db.commit()
     return {
         "allowed": result.get("allowed"),
         "reason": result.get("reason"),

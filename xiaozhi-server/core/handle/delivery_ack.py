@@ -738,6 +738,26 @@ def handle_delivery_ack(conn: Any, msg_json: dict[str, Any]) -> dict[str, Any]:
     event = str(msg_json.get("event") or "")
     if event not in DELIVERY_ACK_EVENTS:
         return _reject(conn, "unknown_event")
+    result = _handle_delivery_ack_event(conn, msg_json, event)
+    if (
+        isinstance(result, dict)
+        and result.get("accepted")
+        and not result.get("duplicate")
+        and event == EVENT_PLAYBACK_COMPLETED
+        and getattr(conn, "cc_first_encounter_active", False)
+    ):
+        try:
+            from config.careconnect_db import mark_device_first_encounter_delivered
+
+            mark_device_first_encounter_delivered(getattr(conn, "device_id", "") or "")
+        except Exception:
+            pass
+        conn.cc_first_encounter_active = False
+    return result
+
+
+def _handle_delivery_ack_event(conn: Any, msg_json: dict[str, Any], event: str) -> dict[str, Any]:
+    """Original acknowledgement handling. First Encounter observes completion only."""
     try:
         event_seq = int(msg_json.get("event_seq"))
     except (TypeError, ValueError):
@@ -745,6 +765,7 @@ def handle_delivery_ack(conn: Any, msg_json: dict[str, Any]) -> dict[str, Any]:
     if event_seq < 1:
         return _reject(conn, "missing_event_seq")
 
+    session_id = msg_json.get("session_id")
     speech_delivery_id = msg_json.get("speech_delivery_id")
     text_message_id = msg_json.get("text_message_id")
 

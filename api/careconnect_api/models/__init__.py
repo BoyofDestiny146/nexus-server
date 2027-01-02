@@ -1362,4 +1362,37 @@ class CcAgentPrivateKnowledge(Base):
     )
 
 
+class CcClientProfileImport(Base):
+    """Import and First Encounter state for one Nexus client."""
+
+    __tablename__ = "cc_client_profile_import"
+    __table_args__ = (
+        Index("idx_cc_profile_import_org", "organization_id", "client_id"),
+        Index("idx_cc_profile_import_companion", "companion_id"),
+    )
+
+    client_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    organization_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    companion_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    account_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    bridgingcare_client_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    import_status: Mapped[str] = mapped_column(String(32), nullable=False, default="not_imported")
+    imported_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_successful_sync_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_authorization_verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    authorization_usable: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    last_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_error_category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    import_lock_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    import_lock_owner: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    first_encounter_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    first_encounter_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    introduction_queued_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    introduction_delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
 
